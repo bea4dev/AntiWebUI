@@ -480,7 +480,12 @@ where
                 .gap(options.gap)
                 .on_dismiss(move || {
                     gone.set(true);
-                    state.close();
+                    // One that was closing already, still up only for its look, just goes:
+                    // asking to close it again would close what took its place, like the next
+                    // submenu of the same menu, which has it taken away to open.
+                    if untrack(|| state.open.get()) {
+                        state.close();
+                    }
                 });
             if options.modal {
                 surface = surface.modal();
