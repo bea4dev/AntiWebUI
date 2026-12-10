@@ -665,7 +665,7 @@ impl Ui {
     /// Tells the platform what changed about the popups.
     fn sync_popups(&mut self) {
         for id in with_doc(|d| d.popups.clone()) {
-            let Some(params) = with_doc(|d| popup_params(d, id)) else {
+            let close = |id: NodeId| {
                 let sent = with_doc(|d| {
                     d.nodes.get_mut(id)?.popup_mut()?.granted = None;
                     d.nodes.get_mut(id)?.popup_mut()?.sent.take()
@@ -673,25 +673,41 @@ impl Ui {
                 if sent.is_some() {
                     with_doc(|d| d.request(PlatformRequest::ClosePopup(popup_id(id))));
                 }
+            };
+            let Some(mut params) = with_doc(|d| popup_params(d, id)) else {
+                close(id);
                 continue;
             };
-            let sent = with_doc(|d| d.nodes[id].popup().and_then(|p| p.sent.clone()));
+            let sent = with_doc(|d| d.nodes.get(id)?.popup()?.sent.clone());
             if sent.as_ref() == Some(&params) {
                 continue;
             }
             // A grab goes on the topmost grabbing popup, so other menus have to go first.
             if sent.is_none() && params.kind == PopupKind::Menu {
                 let others = with_doc(|d| open_menus_outside(d, Some(id)));
-                self.dismiss_popups(&others);
+                if !others.is_empty() {
+                    self.dismiss_popups(&others);
+                    // What they do as they close may have taken this one away too, as when both
+                    // answer to one `open`, like a menu made again while the old one is up.
+                    match with_doc(|d| popup_params(d, id)) {
+                        Some(now) => params = now,
+                        None => {
+                            close(id);
+                            continue;
+                        }
+                    }
+                }
             }
             with_doc(|d| {
-                let req = if sent.is_some() {
-                    PlatformRequest::UpdatePopup(params.clone())
-                } else {
-                    PlatformRequest::ShowPopup(params.clone())
+                let Some(data) = d.nodes.get_mut(id).and_then(Node::popup_mut) else {
+                    return;
                 };
-                d.request(req);
-                d.nodes[id].popup_mut().unwrap().sent = Some(params);
+                data.sent = Some(params.clone());
+                d.request(if sent.is_some() {
+                    PlatformRequest::UpdatePopup(params)
+                } else {
+                    PlatformRequest::ShowPopup(params)
+                });
             });
         }
     }
