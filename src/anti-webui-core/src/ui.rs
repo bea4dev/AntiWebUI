@@ -496,21 +496,21 @@ impl Ui {
             || !d.reposition.is_empty()
     }
 
+    /// Whether a frame has something new to show. It doesn't switch to the window: see
+    /// [`Wants`].
     pub fn needs_redraw(&self) -> bool {
-        crate::window::activate(self.window);
-        self.animating()
-            || with_doc(|d| d.dirty.paint || !d.scrolled.is_empty() || Self::needs_update(d))
+        let wants = crate::window::wants(self.window);
+        self.held_animating() || wants.animating() || wants.redraw
     }
 
     /// Whether frames must keep coming even if nothing else changes. See [`Ui::animate`].
     pub fn animating(&self) -> bool {
-        crate::window::activate(self.window);
-        self.fling.is_some()
-            || self.edge.is_some()
-            || animation::frame_requested()
-            || with_doc(|d| {
-                d.settling || !d.transitioning.is_empty() || d.images.get_mut().has_news()
-            })
+        self.held_animating() || crate::window::wants(self.window).animating()
+    }
+
+    /// What moves and is held by the `Ui` rather than by its window.
+    fn held_animating(&self) -> bool {
+        self.fling.is_some() || self.edge.is_some()
     }
 
     /// Takes in the pictures that have been decoded. Call on the UI thread when the waker says so;
@@ -772,27 +772,16 @@ impl Ui {
         with_doc(|d| std::mem::take(&mut d.requests))
     }
 
-    /// The next time the UI needs to run without input: timers and the blinking caret.
+    /// The next time the UI needs to run without input: timers and the blinking caret. It doesn't
+    /// switch to the window: see [`Wants`].
     pub fn next_deadline(&self, now: Instant) -> Option<Instant> {
-        crate::window::activate(self.window);
-        let caret = with_doc(|d| {
-            let id = d.state.focused?;
-            if !d.state.window_focused {
-                return None;
-            }
-            let n = d.get(id)?;
-            let epoch = match (n.edit(), n.editor()) {
-                (Some(e), _) => e.caret_epoch,
-                (_, Some(e)) if !e.read_only => e.caret_epoch,
-                _ => return None,
-            };
+        let wants = crate::window::wants(self.window);
+        let caret = wants.caret.map(|epoch| {
             let elapsed = now.saturating_duration_since(epoch);
             let periods = elapsed.as_millis() / CARET_BLINK.as_millis() + 1;
-            Some(epoch + CARET_BLINK * periods as u32)
+            epoch + CARET_BLINK * periods as u32
         });
-        let picture = with_doc(|d| d.images.get_mut().next_frame());
-        let video = with_doc(|d| crate::video::next_deadline(d, Instant::now()));
-        [caret, animation::next_timer(), picture, video]
+        [caret, wants.timer, wants.media]
             .into_iter()
             .flatten()
             .min()
@@ -2384,6 +2373,69 @@ impl Ui {
             with_doc(|d| d.request(PlatformRequest::SetIme(state)));
         }
     }
+}
+
+/// What a window has to do by itself: draw, run frame callbacks, or wake at some time.
+///
+/// Only the window being worked on can change (see `crate::window`), so what a window wants is
+/// read once when it is left and kept with it until it is worked on again. The loop asks every
+/// window on each pass; it gets the answer without switching to a window that has nothing to do.
+/// Pictures and videos decoded on other threads wake the loop, which switches to each window
+/// to take them in ([`Ui::poll_images`]), so what they bring is read again then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Wants {
+    /// Something changed that a frame has to show.
+    pub(crate) redraw: bool,
+    /// Something in the document moves: frames must keep coming.
+    pub(crate) moving: bool,
+    /// [`request_animation_frame`](crate::animation) was called.
+    pub(crate) frame: bool,
+    /// The earliest [`set_timeout`](crate::animation::set_timeout).
+    pub(crate) timer: Option<Instant>,
+    /// What the blinks of the caret count from, while one blinks.
+    pub(crate) caret: Option<Instant>,
+    /// When an animated picture or a video shows something else.
+    pub(crate) media: Option<Instant>,
+}
+
+impl Wants {
+    pub(crate) fn animating(&self) -> bool {
+        self.frame || self.moving
+    }
+}
+
+/// What the window being worked on wants. Never while its document is borrowed.
+pub(crate) fn wants() -> Wants {
+    let now = Instant::now();
+    let mut wants = with_doc(|d| {
+        let caret = d
+            .state
+            .focused
+            .filter(|_| d.state.window_focused)
+            .and_then(|id| {
+                let n = d.get(id)?;
+                match (n.edit(), n.editor()) {
+                    (Some(e), _) => Some(e.caret_epoch),
+                    (_, Some(e)) if !e.read_only => Some(e.caret_epoch),
+                    _ => None,
+                }
+            });
+        let images = d.images.get_mut();
+        let picture = images.next_frame();
+        let moving = d.settling || !d.transitioning.is_empty() || images.has_news();
+        let video = crate::video::next_deadline(d, now);
+        Wants {
+            redraw: d.dirty.paint || !d.scrolled.is_empty() || Ui::needs_update(d),
+            moving,
+            frame: false,
+            timer: None,
+            caret,
+            media: [picture, video].into_iter().flatten().min(),
+        }
+    });
+    wants.frame = animation::frame_requested();
+    wants.timer = animation::next_timer();
+    wants
 }
 
 impl Drop for Ui {
