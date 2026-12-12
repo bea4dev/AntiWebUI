@@ -79,7 +79,10 @@ pub use audio::{Audio, AudioDevice, AudioStream, audio};
 #[cfg(feature = "battery")]
 pub use battery::{Battery, BatteryDevice, BatteryKind, BatteryState, battery};
 #[cfg(feature = "bluetooth")]
-pub use bluetooth::{Bluetooth, BluetoothAdapter, BluetoothDevice, bluetooth};
+pub use bluetooth::{
+    Bluetooth, BluetoothAdapter, BluetoothAgent, BluetoothDevice, BluetoothPrompt,
+    BluetoothRequest, BluetoothSearch, bluetooth,
+};
 pub use capture::{Capture, CaptureOptions, CaptureSource, CaptureTarget, capture, thumbnail};
 pub use clipboard::{Clipboard, clipboard};
 pub use idle::{Idle, idle};
