@@ -162,17 +162,15 @@ static SHARED: OnceLock<Shared> = OnceLock::new();
 
 /// The networks. It starts following them the first time.
 pub fn network() -> Network {
-    Network(dbus::init_then_follow(&SHARED, follow, || {
-        Shared {
-            available: shared_signal(false),
-            connectivity: shared_signal(Connectivity::Unknown),
-            wifi_enabled: shared_signal(false),
-            wifi: shared_signal(None),
-            access_points: shared_signal(Vec::new()),
-            wired: shared_signal(None),
-            wifi_device: Mutex::new(None),
-            saved: Mutex::new(HashMap::new()),
-        }
+    Network(dbus::init_then_follow(&SHARED, follow, || Shared {
+        available: shared_signal(false),
+        connectivity: shared_signal(Connectivity::Unknown),
+        wifi_enabled: shared_signal(false),
+        wifi: shared_signal(None),
+        access_points: shared_signal(Vec::new()),
+        wired: shared_signal(None),
+        wifi_device: Mutex::new(None),
+        saved: Mutex::new(HashMap::new()),
     }))
 }
 
