@@ -832,6 +832,19 @@ pub fn take_commands() -> Vec<(WindowId, Command)> {
     PENDING.with(|p| std::mem::take(&mut p.borrow_mut().commands))
 }
 
+/// Whether a window of this thread was told to close, which it does once the handlers of the
+/// thread are done. Until then nothing more should run in it: what it shows went with the owner
+/// that closed it, like the signals its handlers write.
+#[doc(hidden)]
+pub fn closing(window: WindowId) -> bool {
+    PENDING.with(|p| {
+        p.borrow()
+            .commands
+            .iter()
+            .any(|(w, c)| *w == window && *c == Command::Close)
+    })
+}
+
 /// Whether something is waiting for [`take_opens`], [`take_spawns`] or [`take_commands`].
 #[doc(hidden)]
 pub fn has_pending() -> bool {

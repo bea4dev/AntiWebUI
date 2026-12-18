@@ -445,3 +445,150 @@ fn a_context_menu_opens_where_it_is_pressed() {
     key(&mut ui, NamedKey::Escape);
     assert!(!has_text("First"));
 }
+
+/// Submenus one under the other, each fading out as it goes, as a tray's can be: the pointer
+/// going down them opens each in turn, though the one before is still up as the next comes.
+#[test]
+fn the_next_submenu_opens_while_the_one_before_fades() {
+    let mut ui = start(move || {
+        column_of(menu_with(
+            || true,
+            || {},
+            MenuOptions::new(),
+            |m| {
+                move || {
+                    let row = |i: usize, label: &'static str, inside: &'static str| {
+                        m.submenu(i, div().w(120.0).h(24.0).child(text(label)), move |sub| {
+                            // Up after it closed, for as long as it takes to fade out.
+                            let fade = follow(
+                                move || if sub.open() { 1.0_f32 } else { 0.0 },
+                                Transition::ms(200).linear(),
+                            );
+                            sub.hold_while(move || fade.get() > 0.0);
+                            move || div().w(120.0).h(24.0).child(text(inside))
+                        })
+                    };
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(row(0, "One", "Inside one"))
+                        .child(row(1, "Two", "Inside two"))
+                        .child(row(2, "Three", "Inside three"))
+                }
+            },
+        ))
+    });
+    let shown = popups_shown(&mut ui);
+    assert_eq!(shown.len(), 1);
+    place(&mut ui, &shown[0]);
+    for (row, inside) in [
+        ("One", "Inside one"),
+        ("Two", "Inside two"),
+        ("Three", "Inside three"),
+    ] {
+        let (x, y) = middle_of(row);
+        pointer_at(&mut ui, x, y);
+        wait(&mut ui, 300);
+        let shown = popups_shown(&mut ui);
+        assert_eq!(shown.len(), 1, "{inside} has a popup");
+        // Beside its row, as it asks, and not over the next row.
+        let p = &shown[0];
+        ui.handle_event(anti_webui_core::event::WindowEvent::PopupConfigured {
+            id: p.id,
+            origin: anti_webui_core::geometry::PointI::new(
+                p.anchor.right() + p.gap - p.geometry.x,
+                p.anchor.y - p.geometry.y,
+            ),
+            size: p.wanted,
+        });
+        // Halfway in, so that it fades out from there when the next one comes.
+        run(&mut ui, 100);
+        assert!(has_text(inside), "{inside} is up");
+    }
+}
+
+/// A menu with a row that opens a submenu, of `kind`, which counts its `on_dismiss`.
+fn menu_of_kind(kind: PopupKind, dismissed: Rc<Cell<u32>>) -> Ui {
+    start(move || {
+        column_of(menu_with(
+            || true,
+            move || dismissed.set(dismissed.get() + 1),
+            MenuOptions::new().kind(kind),
+            |m| {
+                move || {
+                    div().flex().flex_col().child(m.submenu(
+                        0,
+                        div().w(120.0).h(24.0).child(text("Row")),
+                        |_| move || div().w(120.0).h(24.0).child(text("Inside")),
+                    ))
+                }
+            },
+        ))
+    })
+}
+
+/// Opens the submenu of [`menu_of_kind`] with the pointer, and gives back the kinds of the popups
+/// shown: the menu's, then the submenu's.
+fn open_submenu(ui: &mut Ui) -> Vec<PopupKind> {
+    let mut kinds = Vec::new();
+    for p in popups_shown(ui) {
+        kinds.push(p.kind);
+        place(ui, &p);
+    }
+    let (x, y) = middle_of("Row");
+    pointer_at(ui, x, y);
+    wait(ui, 300);
+    for p in popups_shown(ui) {
+        kinds.push(p.kind);
+        place(ui, &p);
+    }
+    assert!(has_text("Inside"));
+    kinds
+}
+
+#[test]
+fn a_bubble_menu_and_its_submenus_do_not_grab() {
+    let dismissed = Rc::new(Cell::new(0));
+    let mut ui = menu_of_kind(PopupKind::Bubble, dismissed.clone());
+    assert_eq!(
+        open_submenu(&mut ui),
+        [PopupKind::Bubble, PopupKind::Bubble]
+    );
+    // Pressing around it is the window's to deal with.
+    click(&mut ui, 700.0, 500.0);
+    assert_eq!(dismissed.get(), 0);
+    assert!(has_text("Row"));
+}
+
+#[test]
+fn escape_closes_a_bubble_menu_a_level_at_a_time() {
+    for kind in [PopupKind::Menu, PopupKind::Bubble] {
+        let dismissed = Rc::new(Cell::new(0));
+        let mut ui = menu_of_kind(kind, dismissed.clone());
+        open_submenu(&mut ui);
+        key(&mut ui, NamedKey::Escape);
+        assert!(!has_text("Inside"), "{kind:?}: the submenu goes first");
+        assert_eq!(dismissed.get(), 0, "{kind:?}");
+        key(&mut ui, NamedKey::Escape);
+        assert_eq!(dismissed.get(), 1, "{kind:?}: then the menu");
+    }
+}
+
+#[test]
+fn tab_closes_a_bubble_menu_from_its_submenu() {
+    let dismissed = Rc::new(Cell::new(0));
+    let mut ui = menu_of_kind(PopupKind::Bubble, dismissed.clone());
+    open_submenu(&mut ui);
+    key(&mut ui, NamedKey::ArrowRight);
+    key(&mut ui, NamedKey::Tab);
+    assert_eq!(dismissed.get(), 1);
+}
+
+#[test]
+fn a_menu_asked_to_be_a_tooltip_is_a_bubble() {
+    let mut ui = menu_of_kind(PopupKind::Tooltip, Rc::new(Cell::new(0)));
+    assert_eq!(
+        open_submenu(&mut ui),
+        [PopupKind::Bubble, PopupKind::Bubble]
+    );
+}
