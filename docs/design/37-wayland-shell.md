@@ -415,8 +415,10 @@ net.join_hidden(ssid, security, password) -> Task<Result<(), NetError>>
 - **パスワード：**
   - 保存済みの接続でパスワードが足りないときの入力（シークレットエージェント）は、あとで足す。
   - それまでは `NetError::NeedsSecret` を返す。
-- **設定の書き換え：** `save_settings` は `GetSettings` で全部を読み、よく使う項目だけを変えて、`Update2`（フラグ 0：保存先はそのまま）で書き戻す。ほかの設定は残る。秘密（鍵）を含めなければ、保存済みの鍵はそのまま残る。保存済みの鍵は読めない（`key` は常に `None`）。新しい鍵は NetworkManager 自身が保存する（`psk-flags` 0）。
-- **アドレス：** `address-data` と文字の `gateway` で書く。DNS は 2 進の `dns` と、NetworkManager が持っていれば `dns-data`（1.48 から）の両方に書く。おかしなアドレスは、送る前に `ServiceError::Failed` で断る。
+- **設定の書き換え：** `save_settings` は `GetSettings` で全部を読み、よく使う項目のうち、読んだ値と違うものだけを変えて、`Update2`（フラグ 0：保存先はそのまま）で書き戻す。ほかの設定は残る。秘密（鍵）を含めなければ、保存済みの鍵はそのまま残る。保存済みの鍵は読めない（`key` は常に `None`）。新しい鍵は NetworkManager 自身が保存する（`psk-flags` 0）。`IpSettings` で表しきれない設定（IPv6 の `ignore`、TLS で確かめる名前つきの DNS など）も、変えなければそのまま残る。
+- **新旧の形：** NetworkManager は `addresses`・`dns`・`routes` の古い形と、`address-data`・`dns-data`・`route-data` の新しい形の両方を渡し、両方を書き戻すと古いほうを取る。古い形では DNS の名前や経路のテーブルが消えるので、新しい形があれば古い形は書き戻さない。
+- **最後に使った時刻：** `last_used` が変わっても NetworkManager は知らせないので、接続の状態が変わるたびに読み直す。
+- **アドレス：** `address-data` と文字の `gateway` で書く。DNS は、すでに `dns-data` があればそこに、なければどの NetworkManager も読む 2 進の `dns` に書く。方式を変えると、その方式が受け付けないアドレスや DNS は消す（残すと NetworkManager に断られる）。おかしなアドレスは、送る前に `ServiceError::Failed` で断る。
 - **iwd：** iwd を直接使う版はあとで足す。NetworkManager が iwd を下で使っている構成でも、NetworkManager 経由で動く。
 
 ### 通知、トレイ、メディア
