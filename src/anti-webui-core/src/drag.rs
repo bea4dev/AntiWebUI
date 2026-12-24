@@ -9,6 +9,7 @@ use crate::scroll::VelocityTracker;
 use crate::text::edit::{EditData, EditOutcome};
 use crate::text::editor::{EditorData, EditorOutcome};
 use crate::text::selection::{self, node_range};
+use crate::time::Instant;
 use crate::tree::{Document, Node, NodeId, NodeKind, with_doc};
 use crate::ui::{Drag, Press, Ui, can_scroll, edit_point, scroll_node, set_active};
 use crate::view::{IntoView, View, div, portal};
@@ -18,7 +19,6 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 /// Logical pixels: what a press may move and still be a click, as for double clicks.
 const THRESHOLD: f32 = 4.0;

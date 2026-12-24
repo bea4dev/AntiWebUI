@@ -8,10 +8,10 @@ use anti_webui_core::platform::{
     BorrowedFd, BufferEvent, BufferId, CursorIcon, DmabufFeedback, DmabufPlaneDesc, DragOffer,
     ImeState, PopupId, PopupParams, Presentation, SurfaceId, SyncPoints, TimelineId,
 };
+use anti_webui_core::time::{Duration, Instant};
 use anti_webui_core::window::ResizeEdge;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// A backend's context in its callbacks. Each backend has methods of these names; this only lets
 /// the code above them be written once.

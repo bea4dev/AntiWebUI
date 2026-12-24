@@ -6,6 +6,8 @@
 
 pub mod access;
 pub mod animation;
+#[doc(hidden)]
+pub mod background;
 pub mod canvas;
 pub mod channel;
 #[doc(hidden)]
@@ -35,6 +37,7 @@ pub mod svg;
 mod svg_file;
 pub mod task;
 pub mod text;
+pub mod time;
 #[doc(hidden)]
 pub mod tree;
 #[doc(hidden)]

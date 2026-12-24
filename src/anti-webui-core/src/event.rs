@@ -12,6 +12,28 @@ pub struct Modifiers {
     pub logo: bool,
 }
 
+/// Whether the keyboard is used as on macOS, where Command makes shortcuts and Option moves by words.
+/// In a browser, that is known only once it runs.
+#[cfg(not(target_arch = "wasm32"))]
+const fn apple_keys() -> bool {
+    cfg!(target_os = "macos")
+}
+
+#[cfg(target_arch = "wasm32")]
+static APPLE_KEYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_arch = "wasm32")]
+fn apple_keys() -> bool {
+    APPLE_KEYS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Says that the browser runs on an Apple system.
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub fn set_apple_keys(on: bool) {
+    APPLE_KEYS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Modifiers {
     const NONE: Modifiers = Modifiers {
         shift: false,
@@ -60,32 +82,24 @@ impl Modifiers {
 
     /// The platform's primary shortcut modifier (Ctrl on Linux and Windows, Command on macOS).
     pub fn primary(&self) -> bool {
-        if cfg!(target_os = "macos") {
-            self.logo
-        } else {
-            self.ctrl
-        }
+        if apple_keys() { self.logo } else { self.ctrl }
     }
 
     /// What moves and deletes by words (Ctrl, or Option on macOS).
     pub fn word(&self) -> bool {
-        if cfg!(target_os = "macos") {
-            self.alt
-        } else {
-            self.ctrl
-        }
+        if apple_keys() { self.alt } else { self.ctrl }
     }
 
     /// What moves and deletes to the ends of lines and of the text with the arrows (Command on
     /// macOS; nothing elsewhere, where Home and End do).
     pub fn line(&self) -> bool {
-        cfg!(target_os = "macos") && self.logo
+        apple_keys() && self.logo
     }
 
     /// Whether a key pressed with these types its text: not with the modifiers of shortcuts. Option
     /// types characters on macOS.
     pub fn types_text(&self) -> bool {
-        if cfg!(target_os = "macos") {
+        if apple_keys() {
             !self.ctrl && !self.logo
         } else {
             !self.ctrl && !self.alt
@@ -94,11 +108,7 @@ impl Modifiers {
 
     /// What makes a drag copy instead of move (Ctrl, or Option on macOS).
     pub fn copies_drag(&self) -> bool {
-        if cfg!(target_os = "macos") {
-            self.alt
-        } else {
-            self.ctrl
-        }
+        if apple_keys() { self.alt } else { self.ctrl }
     }
 }
 

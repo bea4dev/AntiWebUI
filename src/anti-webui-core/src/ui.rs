@@ -21,12 +21,12 @@ use crate::text::edit::{EditOutcome, Motion};
 use crate::text::editor::EditorOutcome;
 use crate::text::selection::{self, Granularity};
 use crate::text::with_text;
+use crate::time::{Duration, Instant};
 use crate::tree::{Document, Handler, Node, NodeId, NodeKind, popup_id, popup_node, with_doc};
 use crate::view::IntoView;
 use anti_webui_style::{AlignItems, Display, FlexDirection, Overflow, Style, UserSelect};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 const DOUBLE_CLICK_MS: u32 = 500;
 /// Logical pixels the pointer may move before it stops inertia: fingers rarely leave a touchpad at
