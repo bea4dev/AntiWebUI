@@ -8,6 +8,7 @@
 #![cfg(target_arch = "wasm32")]
 
 mod clipboard;
+mod files;
 mod fonts;
 mod input;
 mod keyboard;

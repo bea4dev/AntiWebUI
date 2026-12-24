@@ -322,6 +322,8 @@ pub enum WindowEvent {
         kind: ClipboardKind,
         text: String,
     },
+    /// Files, or a picture, that `PlatformRequest::PasteFiles` found.
+    PasteFiles(Vec<crate::files::ReceivedFile>),
     Focused(bool),
     /// The window went on all of the screen or came off it, for whatever reason.
     Fullscreen(bool),
@@ -359,6 +361,8 @@ pub enum WindowEvent {
         mime: String,
         bytes: Vec<u8>,
     },
+    /// The same in a browser, for files.
+    DropFiles(Vec<crate::files::ReceivedFile>),
     /// What `PlatformRequest::StartDrag` started is over.
     DragSourceEnded(DragResult),
 }

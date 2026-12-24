@@ -361,6 +361,7 @@ name = "anti-webui-windows"
 version = "0.1.0"
 dependencies = [
  "anti-webui-core",
+ "image",
  "raw-window-handle",
  "windows",
  "windows-core",

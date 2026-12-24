@@ -118,6 +118,10 @@ impl Page {
                 PlatformRequest::SetIme(state) => ctx.set_ime(state),
                 PlatformRequest::SetClipboard { kind, text } => ctx.set_clipboard(kind, text),
                 PlatformRequest::Paste(kind) => ctx.request_paste(kind),
+                PlatformRequest::PasteFiles => ctx.request_paste_files(),
+                PlatformRequest::AcceptDrag(wanted) => ctx.accept_drag(wanted),
+                PlatformRequest::ReceiveDrop(mime) => ctx.receive_drop(mime),
+                PlatformRequest::FinishDrop => ctx.finish_drop(),
                 PlatformRequest::SetTitle(t) => ctx.set_title(&t),
                 PlatformRequest::SetFullscreen(on) => ctx.set_fullscreen(on),
                 PlatformRequest::Close => ctx.close(),
@@ -125,14 +129,11 @@ impl Page {
                     ctx.show_popup(params)
                 }
                 PlatformRequest::ClosePopup(id) => ctx.close_popup(id),
-                // Drags stay in the page, where the core draws them, and the frame of the window is
+                // Drags that start here stay in the page, where the core draws them, and the frame of the window is
                 // the browser's.
                 PlatformRequest::StartDrag(_)
                 | PlatformRequest::CancelDrag
                 | PlatformRequest::CloseDragIcon
-                | PlatformRequest::AcceptDrag(_)
-                | PlatformRequest::ReceiveDrop(_)
-                | PlatformRequest::FinishDrop
                 | PlatformRequest::StartMove
                 | PlatformRequest::StartResize(_)
                 | PlatformRequest::Minimize

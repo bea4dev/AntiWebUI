@@ -7,7 +7,7 @@ use anti_webui_core::event::{PinchPhase, PointerButton, ScrollPhase, ScrollSourc
 use anti_webui_core::geometry::PointF;
 use web_sys::{Event, HtmlCanvasElement, MouseEvent, WheelEvent};
 
-fn position(e: &MouseEvent) -> PointF {
+pub fn position(e: &MouseEvent) -> PointF {
     let scale = with_ctx(|ctx| ctx.scale).unwrap_or(1.0);
     // The canvas begins at the corner of the page. `client_x` is whole pixels in web-sys, which
     // the browser rounds; these aren't.

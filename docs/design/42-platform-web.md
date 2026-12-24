@@ -79,7 +79,7 @@ python3 -m http.server -d target/web/web_chat
 - Ctrl+V はブラウザの `paste` イベントから受け取るので、許可を尋ねられない。メニューの「貼り付け」は `readText` を使い、ブラウザが尋ねることがある。
 - 中クリックの貼り付けは、アプリの中で選択した文字だけ。
 - macOS かどうかは実行時に見て、キーの決まり（[38](38-platform-macos.md)）を合わせる。
-- ドラッグはページの中だけ。
+- ページの中から始めたドラッグは、ページの中だけ。外からのファイルと文字のドロップ、画像の貼り付けは受ける（[43](43-files.md)）。
 
 ## スレッド
 
@@ -115,13 +115,13 @@ parley の `complex-scripts` の辞書は圧縮後で約 1.9 MB あり、小さ�
 | スクロール中の GPU への送信（中央値） | 0.4 ms | 0.8 ms |
 | アイドル中のフレーム | 0 | 0 |
 
-Firefox 161（Linux）では WebGL 2 と、設定で有効にした WebGPU の両方で最初の画面が描けた。操作は自動では試していない。Safari、Windows と macOS のブラウザは未確認。
+Firefox 161（Linux）では WebGL 2 と、設定で有効にした WebGPU の両方で最初の画面が描けた。WebGL 2 では入力、貼り付け、ファイルのドロップも試した。Safari、Windows と macOS のブラウザは未確認。
 
 ## できないこと
 
 - 窓は 1 つ。`open_window`、`spawn_window`、`spawn_ui_thread` は console にエラーを出し、開いた側には閉じたと伝わる。
 - `video`、`pdf-js`、`code`（tree-sitter の C）と、それを含む `markdown` の既定の構成はビルドできない。`pdf` はビルドできるが、ワーカーのスレッドを作れないので動かない。
-- OS とのファイルのドラッグ、画像の貼り付け。
+- ページから外へのドラッグ。
 - 読み上げ（[34](34-accessibility.md) の口はあるが、DOM への橋渡しがない）。
 - 閉じる前の確認（`on_close_request` は `beforeunload` につながっていない）。
 - 性能のオーバーレイ（[30](30-performance-overlay.md)）。上の `antiwebui-frame-stats` を使う。

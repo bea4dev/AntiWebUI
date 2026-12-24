@@ -69,6 +69,8 @@ fn is_for_browser(key: &Key, m: &Modifiers) -> bool {
         Key::Named(NamedKey::F(n)) => matches!(n, 5 | 11 | 12),
         Key::Named(NamedKey::Tab) => m.primary() || m.alt || m.logo,
         Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => m.alt && !m.word(),
+        // Pasting goes through an event of its own, as below.
+        Key::Named(NamedKey::Insert) => m.shift,
         Key::Named(_) | Key::Unidentified => false,
         Key::Character(c) if m.primary() => {
             let c = c.to_ascii_lowercase();

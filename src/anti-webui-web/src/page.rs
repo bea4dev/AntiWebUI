@@ -1,6 +1,7 @@
 //! The page as a window: its size, its frames and timers, and who is told of what happens.
 
 use crate::clipboard::Clipboard;
+use crate::files::Incoming;
 use crate::popup::Popups;
 use crate::text_input::TextInput;
 use crate::{document, instant_of, listen, now_ms, window};
@@ -40,6 +41,7 @@ pub struct Ctx {
     pub(crate) popups: Popups,
     pub(crate) text: TextInput,
     pub(crate) clipboard: Clipboard,
+    pub(crate) incoming: Incoming,
     /// What there is to tell the handler once it is done with what it does.
     pub(crate) events: VecDeque<WindowEvent>,
     redraw: bool,
@@ -117,6 +119,7 @@ impl Opened {
             popups: Popups::default(),
             text: TextInput::new(),
             clipboard: Clipboard::default(),
+            incoming: Incoming::default(),
             events: VecDeque::new(),
             redraw: true,
             redraw_after: None,
@@ -136,6 +139,7 @@ impl Opened {
         crate::keyboard::listen_to_keys();
         crate::text_input::listen_to(&page.ctx.borrow().text);
         crate::clipboard::listen_to();
+        crate::files::listen_to();
         for (name, focused) in [("focus", true), ("blur", false)] {
             listen(&window(), name, move |_: web_sys::Event| {
                 if !focused {
@@ -377,7 +381,12 @@ impl Ctx {
     }
 
     pub fn request_paste(&mut self, kind: ClipboardKind) {
-        self.clipboard.paste(kind);
+        self.clipboard.paste(kind, false);
+    }
+
+    /// Asks for the files on the clipboard, or else its text, or else its picture.
+    pub fn request_paste_files(&mut self) {
+        self.clipboard.paste(ClipboardKind::Clipboard, true);
     }
 
     pub fn set_title(&mut self, title: &str) {

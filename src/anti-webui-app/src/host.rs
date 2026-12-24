@@ -25,6 +25,7 @@ pub(crate) trait Host {
     fn set_ime(&mut self, ime: Option<ImeState>);
     fn set_clipboard(&mut self, kind: ClipboardKind, text: String);
     fn request_paste(&mut self, kind: ClipboardKind);
+    fn request_paste_files(&mut self);
     /// Something another thread can call to wake up the event loop.
     fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>>;
     fn set_title(&mut self, title: &str);
@@ -130,6 +131,9 @@ macro_rules! host_for {
             }
             fn request_paste(&mut self, kind: ClipboardKind) {
                 self.request_paste(kind)
+            }
+            fn request_paste_files(&mut self) {
+                self.request_paste_files()
             }
             fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
                 let waker = self.waker()?;

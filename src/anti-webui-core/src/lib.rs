@@ -15,6 +15,7 @@ pub mod damage;
 pub mod drag;
 pub mod drawing;
 pub mod event;
+pub mod files;
 pub mod geometry;
 pub mod images;
 pub mod layer;
@@ -66,6 +67,7 @@ pub mod prelude {
         NamedKey, PinchEvent, PinchPhase, PointerButton, PointerEvent, ScrollEvent, ScrollPhase,
         ScrollSource,
     };
+    pub use crate::files::{FilesFrom, ReceivedFile};
     pub use crate::geometry::{PointF, RectF, RectI, Scale};
     pub use crate::platform::{ImePurpose, Placement, PopupKind};
     pub use crate::reactive::{

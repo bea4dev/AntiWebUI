@@ -1,9 +1,11 @@
 //! The clipboard. The browser hands over what is pasted with an event of its own; reading it any
 //! other way asks the user first.
 
+use crate::files::files_of;
 use crate::page::{deliver, with_ctx};
 use crate::{listen, window};
 use anti_webui_core::event::{ClipboardKind, WindowEvent};
+use anti_webui_core::files::ReceivedFile;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::ClipboardEvent;
 
@@ -13,8 +15,8 @@ pub struct Clipboard {
     primary: String,
     /// What was copied last from here.
     copied: String,
-    /// The UI wants what is pasted, once the browser hands it over.
-    wants_paste: bool,
+    /// The UI wants what is pasted, once the browser hands it over: with files or without.
+    wants_paste: Option<bool>,
 }
 
 impl Clipboard {
@@ -40,7 +42,7 @@ impl Clipboard {
         }
     }
 
-    pub fn paste(&mut self, kind: ClipboardKind) {
+    pub fn paste(&mut self, kind: ClipboardKind, files: bool) {
         if kind == ClipboardKind::Primary {
             let text = self.primary.clone();
             // Not now: the UI is still at what led to it.
@@ -50,14 +52,14 @@ impl Clipboard {
             return;
         }
         // With the key for it, the event comes right after. From a menu it doesn't.
-        self.wants_paste = true;
+        self.wants_paste = Some(files);
         wasm_bindgen_futures::spawn_local(async move {
             let soon = js_sys::Promise::new(&mut |done, _| {
                 let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(&done, 30);
             });
             let _ = JsFuture::from(soon).await;
-            let asks = with_ctx(|ctx| std::mem::take(&mut ctx.clipboard.wants_paste));
-            if asks == Some(true) {
+            let asks = with_ctx(|ctx| ctx.clipboard.wants_paste.take());
+            if asks.flatten().is_some() {
                 read().await;
             }
         });
@@ -79,21 +81,32 @@ async fn read() {
     }
 }
 
+/// Whether it is a picture that was copied as one rather than a file, which browsers give this name.
+/// Office programs put one next to the text they copy.
+fn is_copied(file: &ReceivedFile) -> bool {
+    file.name() == "image.png" && file.is_image()
+}
+
 pub fn listen_to() {
     let document = crate::document();
     listen(&document, "paste", |e: ClipboardEvent| {
         e.prevent_default();
-        let wants = with_ctx(|ctx| std::mem::take(&mut ctx.clipboard.wants_paste));
-        if wants != Some(true) {
+        let wants = with_ctx(|ctx| ctx.clipboard.wants_paste.take());
+        let (Some(with_files), Some(data)) = (wants.flatten(), e.clipboard_data()) else {
             return;
+        };
+        let text = data.get_data("text/plain").unwrap_or_default();
+        let files = if with_files {
+            files_of(&data)
+        } else {
+            Vec::new()
+        };
+        let picture_of_text = !text.is_empty() && matches!(&files[..], [f] if is_copied(f));
+        if !files.is_empty() && !picture_of_text {
+            return deliver(WindowEvent::PasteFiles(files));
         }
-        let text = e
-            .clipboard_data()
-            .and_then(|d| d.get_data("text/plain").ok());
-        deliver(WindowEvent::Paste {
-            kind: ClipboardKind::Clipboard,
-            text: text.unwrap_or_default(),
-        });
+        let kind = ClipboardKind::Clipboard;
+        deliver(WindowEvent::Paste { kind, text });
     });
     for name in ["copy", "cut"] {
         listen(&document, name, |e: ClipboardEvent| {
