@@ -476,6 +476,11 @@ card.set_profile(i)                        // 「アナログステレオ」「H
   - 検索：`apps.search("fire")`。名前、汎用名、キーワードへの部分一致と頭文字で探す。
   - アイコン：アイコンテーマから探したパスを返し、`img()` に渡せる。
   - 起動：`app.launch()` は Exec のフィールドコードを外して、`setsid` で起動する。`xdg_activation` のトークンを渡すので、起動したアプリが前に出る。
+  - 別のプログラムを通す起動：`app.launch_in(["systemd-run", "--user", "--scope", "--collect", "--expand-environment=no", "--"])`。
+    - シェルが systemd のサービスだと、`setsid` で切り離しても cgroup は同じなので、シェルを止めるとアプリも終わる。アプリごとの scope に入れると残る。
+    - 端末で動くアプリでは、端末のコマンドの前に付く。
+    - `--expand-environment=no`（systemd 254 以降）がないと、`systemd-run` がアプリの引数の `${NAME}` を置き換える。`--scope` がないと、トークンと `Path=` が届かない。
+    - `Ok` は、前に付けたプログラムを起動できたという意味。アプリが見つからないことはわからない。
 - **プロセス：**
   - `Process::new("cmd").args(..).lines()` で、出力の行を `Signal<Vec<String>>` に流す。
   - `.on_exit(|status| ..)` と `.kill()` を持つ。
