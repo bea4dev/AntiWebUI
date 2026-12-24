@@ -443,8 +443,8 @@ audio.cards()                              // サウンドカード：profiles�
 card.set_profile(i)                        // 「アナログステレオ」「HDMI」「オフ」など
 ```
 
-- **音量とバランス：** `volume` はいちばん大きいチャンネルの音量。`set_volume` は各チャンネルの割合を保つので、バランスは変わらない。バランスは PulseAudio と同じく、小さい側が大きい側の何割かで決める。
-- **機器の移動：** `move_to` は pipewire-pulse の `move-sink-input` と同じく、`default` メタデータのストリームの `target.object` に機器の `object.serial` を書く。リンクし直すのは WirePlumber で、選んだ機器はアプリごとに覚えられる。
+- **音量とバランス：** `volume` はいちばん大きいチャンネルの音量。`set_volume` は各チャンネルの割合を保つので、バランスは変わらない。バランスは PulseAudio と同じく、小さい側が大きい側の何割かで決める。`set_balance` も PulseAudio と同じく、左右それぞれの側にまとめて倍率を掛ける。大きい側の音量と、同じ側の中での割合は変わらず、中央や低音（LFE）など左右でないチャンネルには触らない。
+- **機器の移動：** `move_to` は pipewire-pulse の `move-sink-input` と同じく、`default` メタデータのストリームの `target.object` に機器の `object.serial` を書く。リンクし直すのは WirePlumber で、選んだ機器はアプリごとに覚えられる。移す先が既定の機器のときは `-1` を書いて前の選択を取り消すので、そのあとは既定の機器についていく。再生を入力機器へは移せない（エラーを返す）。録音は出力機器からも録れる。
 - **カード：** `media.class` が `Audio/Device` のデバイスをバインドし、`EnumProfile`、`Profile`、`EnumRoute`、`Route` を読む。デバイスの info で、パラメータのフラグが変わったものだけを `enum_params` で読み直し、その後の core の sync が返った時点で前の値を置き換える。ポートは機器のノードの `device.id` と `card.profile.device` でカードのルートに結ぶ。選ぶときは `Profile` と `Route` のパラメータを `save` 付きで書く。
 - **音のレベル（ピーク）：** 読まない。機器ごとに録音のストリームを開いて、バッファを読む必要があるため。
 
