@@ -385,7 +385,7 @@ capture(&client, opts)                 // Hyprland IPC の `Client` のアドレ
   - 最初の 1 枚は変化を待たない（Hyprland は `ignore_damage`、Ext は最初の capture がそうなっている）。
 - **終わり：**
   - 最後の `Capture` が消えると、撮るのをやめて session、frame、バッファを壊す。
-  - Ext の `stopped`、または Hyprland で 3 回続けて `failed` が来たら、`stopped()` が true になる。
+  - Ext の `stopped`、または Hyprland で 3 回続けて `failed` が来たとき、撮る前にウィンドウが閉じていたとき、使える shm の形式がないときは、`stopped()` が true になる。
 - **大きさの単位：** `max_size` はピクセルで指定する。論理の大きさに、出力の `scale` を掛けた値を渡す。
 
 ### ネットワーク
