@@ -367,6 +367,8 @@ capture(&client, opts)                 // Hyprland IPC の `Client` のアドレ
   - `Ext` で撮るには `ext_foreign_toplevel_handle_v1` が要る。ところが `toplevels()` は、操作できる wlr を優先している。
   - 両方あるときは、両方を bind する。ext のウィンドウは、app_id と title が同じもの、なければ app_id が同じで先に出たものと組にする。
   - 組になると、wlr 側の `Toplevel` にも `identifier` が入る。
+  - 組にするだけの ext かどうかは、bind したときに決まる。新しいウィンドウの ext と wlr は、どちらが先に届いてもよい（ShojiWM は ext が先）。
+  - wlr のウィンドウは、最初の `done` が届くまで一覧に出さず、組にもしない。
 - **バッファ：**
   - 今は `wl_shm`（memfd）だけを使う。ShojiWM はどちらのプロトコルでも XRGB8888 の shm しか出さない。
   - dmabuf をそのままテクスチャにするゼロコピーは、あと（T2）に回す。撮る側で render node のバッファを確保する仕組みと、描画側で BGRA の dmabuf を取り込む仕組みが要る。
