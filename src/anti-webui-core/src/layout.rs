@@ -2703,7 +2703,39 @@ impl Engine<'_> {
                 (Some(t), Some(b)) => Some((ph - t - b - m.top - m.bottom).max(0)),
                 _ => None,
             });
+            // Between two insets, auto margins share what is left, as in CSS. What can't be halved
+            // comes off the size, so that the middle stays where it is while the size changes.
+            let room =
+                |from: Option<i32>, to: Option<i32>, m: (RLen, RLen), size: RLen, all: i32| match (
+                    from, to,
+                ) {
+                    (Some(a), Some(b)) if m.0.is_auto() && m.1.is_auto() && !size.is_auto() => {
+                        Some(all - a - b)
+                    }
+                    _ => None,
+                };
+            let room_x = room(left, right, (cr.margin.left, cr.margin.right), cr.width, pw);
+            let room_y = room(
+                top,
+                bottom,
+                (cr.margin.top, cr.margin.bottom),
+                cr.height,
+                ph,
+            );
+            let halved = |room: Option<i32>, size: Option<i32>| match (room, size) {
+                (Some(room), Some(size)) => Some((size - (room - size).rem_euclid(2)).max(0)),
+                _ => size,
+            };
+            let (w, h) = (halved(room_x, w), halved(room_y, h));
             let s = self.compute(c, (w, h), Some(pw), (Some(pw), Some(ph)), false);
+            let mut m = m;
+            if let Some(room) = room_x {
+                // What is wider than its room starts where the room does.
+                m.left = ((room - s.width) / 2).max(0);
+            }
+            if let Some(room) = room_y {
+                m.top = (room - s.height).div_euclid(2);
+            }
             let x = match (left, right) {
                 (Some(l), _) => r.border.left + l + m.left,
                 (None, Some(rr)) => size.width - r.border.right - rr - s.width - m.right,
