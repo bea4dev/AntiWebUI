@@ -18,7 +18,7 @@ use wayland_client::globals::GlobalListContents;
 use wayland_client::protocol::{
     wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
     wl_data_source, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_subcompositor,
-    wl_surface,
+    wl_surface, wl_touch,
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
@@ -70,6 +70,16 @@ pub struct PointerFrame {
     pub source: Option<wl_pointer::AxisSource>,
     pub stopped: bool,
     pub time: u32,
+}
+
+/// Logical-pixel movement before a touch becomes a scroll instead of a tap.
+const TOUCH_SCROLL_THRESHOLD: f64 = 8.0;
+
+#[derive(Default)]
+pub struct TouchFrame {
+    pub down: Option<(f64, f64, u32)>,
+    pub motion: Option<(f64, f64, u32)>,
+    pub up: Option<u32>,
 }
 
 pub use anti_webui_core::platform::SurfaceId;
@@ -143,6 +153,14 @@ pub struct State {
     pub pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
     /// How big the pinch going on says it is, which it counts from where it began.
     pub pinch_scale: f64,
+    pub touch: Option<wl_touch::WlTouch>,
+    pub active_touch_id: Option<i32>,
+    pub touch_surface: SurfaceId,
+    pub touch_start_pos: (f64, f64),
+    pub touch_pos: (f64, f64),
+    pub touch_scrolling: bool,
+    pub touch_last_time: u32,
+    pub touch_frame: TouchFrame,
     pub keyboard: Option<wl_keyboard::WlKeyboard>,
     pub kb: Keyboard,
     /// What the keyboard is on, which the IME's cursor rectangle is relative to.
@@ -256,6 +274,14 @@ impl State {
             pinch_gesture: None,
             pinch_scale: 1.0,
             hold_gesture: None,
+            touch: None,
+            active_touch_id: None,
+            touch_surface: SurfaceId::Window,
+            touch_start_pos: (0.0, 0.0),
+            touch_pos: (0.0, 0.0),
+            touch_scrolling: false,
+            touch_last_time: 0,
+            touch_frame: TouchFrame::default(),
             keyboard: None,
             kb: Keyboard::new(),
             keyboard_surface: SurfaceId::Window,
@@ -853,6 +879,16 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
                 state.text_input = Some(mgr.get_text_input(seat, qh, ()));
             }
         }
+        if caps.contains(wl_seat::Capability::Touch) {
+            if state.touch.is_none() {
+                state.touch = Some(seat.get_touch(qh, ()));
+            }
+        } else if let Some(touch) = state.touch.take() {
+            if touch.version() >= wl_touch::REQ_RELEASE_SINCE {
+                touch.release();
+            }
+            state.cancel_touch();
+        }
         if state.data_device.is_none()
             && let Some(mgr) = &state.data_device_manager
         {
@@ -1142,6 +1178,203 @@ impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for St
 }
 
 delegate_noop!(State: ignore zwp_pointer_gestures_v1::ZwpPointerGesturesV1);
+
+impl State {
+    fn reset_touch_state(&mut self) {
+        self.active_touch_id = None;
+        self.touch_surface = SurfaceId::Window;
+        self.touch_start_pos = (0.0, 0.0);
+        self.touch_pos = (0.0, 0.0);
+        self.touch_scrolling = false;
+        self.touch_frame = TouchFrame::default();
+    }
+
+    fn flush_touch_frame(&mut self) {
+        let frame = std::mem::take(&mut self.touch_frame);
+        if self.active_touch_id.is_none() {
+            return;
+        }
+        let modifiers = self.kb.modifiers;
+        let scale = self.scale.as_f64();
+
+        if let Some((x, y, time)) = frame.down {
+            let position = self.physical_on(self.touch_surface, x, y);
+            // Send PointerMoved before PointerButton so hover-dependent UIs and unfocused
+            // surfaces (e.g. layer-shell bars) register the pointer position before the press.
+            self.events.push(WindowEvent::PointerMoved {
+                position,
+                modifiers,
+            });
+            self.events.push(WindowEvent::PointerButton {
+                position,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers,
+                time,
+            });
+        }
+
+        if let Some((x, y, time)) = frame.motion {
+            if !self.touch_scrolling {
+                let dist = (x - self.touch_start_pos.0).hypot(y - self.touch_start_pos.1);
+                if dist >= TOUCH_SCROLL_THRESHOLD {
+                    self.touch_scrolling = true;
+                    let prev_pos =
+                        self.physical_on(self.touch_surface, self.touch_pos.0, self.touch_pos.1);
+                    self.events.push(WindowEvent::PointerButton {
+                        position: prev_pos,
+                        button: PointerButton::Primary,
+                        pressed: false,
+                        modifiers,
+                        time,
+                    });
+                    self.events.push(WindowEvent::PointerLeft);
+                    let delta_x = ((self.touch_pos.0 - x) * scale) as f32;
+                    let delta_y = ((self.touch_pos.1 - y) * scale) as f32;
+                    let position = self.physical_on(self.touch_surface, x, y);
+                    self.events.push(WindowEvent::Scroll {
+                        position,
+                        delta_x,
+                        delta_y,
+                        modifiers,
+                        source: ScrollSource::Unknown,
+                        phase: ScrollPhase::Began,
+                        time,
+                    });
+                    self.touch_pos = (x, y);
+                }
+            } else {
+                let delta_x = ((self.touch_pos.0 - x) * scale) as f32;
+                let delta_y = ((self.touch_pos.1 - y) * scale) as f32;
+                if delta_x != 0.0 || delta_y != 0.0 {
+                    let position = self.physical_on(self.touch_surface, x, y);
+                    self.events.push(WindowEvent::Scroll {
+                        position,
+                        delta_x,
+                        delta_y,
+                        modifiers,
+                        source: ScrollSource::Unknown,
+                        phase: ScrollPhase::Moved,
+                        time,
+                    });
+                }
+                self.touch_pos = (x, y);
+            }
+        }
+
+        if let Some(time) = frame.up {
+            let position = self.physical_on(self.touch_surface, self.touch_pos.0, self.touch_pos.1);
+            if self.touch_scrolling {
+                self.events.push(WindowEvent::Scroll {
+                    position,
+                    delta_x: 0.0,
+                    delta_y: 0.0,
+                    modifiers,
+                    source: ScrollSource::Unknown,
+                    phase: ScrollPhase::Lifted { fling: true },
+                    time,
+                });
+            } else {
+                self.events.push(WindowEvent::PointerButton {
+                    position,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers,
+                    time,
+                });
+            }
+            self.reset_touch_state();
+        }
+    }
+
+    fn cancel_touch(&mut self) {
+        self.touch_frame = TouchFrame::default();
+        if self.active_touch_id.is_none() {
+            return;
+        }
+        let modifiers = self.kb.modifiers;
+        let time = self.touch_last_time;
+        let position = self.physical_on(self.touch_surface, self.touch_pos.0, self.touch_pos.1);
+        if self.touch_scrolling {
+            self.events.push(WindowEvent::Scroll {
+                position,
+                delta_x: 0.0,
+                delta_y: 0.0,
+                modifiers,
+                source: ScrollSource::Unknown,
+                phase: ScrollPhase::Lifted { fling: false },
+                time,
+            });
+        } else {
+            self.events.push(WindowEvent::PointerButton {
+                position,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers,
+                time,
+            });
+            self.events.push(WindowEvent::PointerLeft);
+        }
+        self.reset_touch_state();
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down {
+                serial,
+                time,
+                surface,
+                id,
+                x,
+                y,
+            } => {
+                if state.active_touch_id.is_some() || !state.owns(&surface) {
+                    return;
+                }
+                state.active_touch_id = Some(id);
+                state.touch_surface = surface_id(&surface);
+                state.touch_start_pos = (x, y);
+                state.touch_pos = (x, y);
+                state.touch_scrolling = false;
+                state.touch_last_time = time;
+                state.input_serial = serial;
+                state.press_serial = serial;
+                state.touch_frame.down = Some((x, y, time));
+            }
+            wl_touch::Event::Motion { time, id, x, y } => {
+                if state.active_touch_id != Some(id) {
+                    return;
+                }
+                state.touch_last_time = time;
+                state.touch_frame.motion = Some((x, y, time));
+            }
+            wl_touch::Event::Up { serial, time, id } => {
+                if state.active_touch_id != Some(id) {
+                    return;
+                }
+                state.touch_last_time = time;
+                state.input_serial = serial;
+                state.touch_frame.up = Some(time);
+            }
+            wl_touch::Event::Cancel => {
+                state.cancel_touch();
+            }
+            wl_touch::Event::Frame => {
+                state.flush_touch_frame();
+            }
+            _ => {}
+        }
+    }
+}
 
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
     fn event(
