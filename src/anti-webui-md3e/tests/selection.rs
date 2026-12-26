@@ -201,6 +201,31 @@ fn a_radio_button_has_a_dot_while_selected() {
     assert_eq!((dot.rect.x, dot.rect.y), (19, 19));
 }
 
+/// The sizes and the place of the dot are rounded one by one, and still it is in the middle.
+#[test]
+fn the_dot_of_a_radio_button_is_in_the_middle_at_every_scale() {
+    for n in 120..=360 {
+        let mut ui = start_ui(|| div().child(radio_button(signal(1), 1)));
+        ui.handle_event(WindowEvent::Resized {
+            size: SizeI::new(1000, 800),
+            scale: Scale(n),
+        });
+        let scene = settle(&mut ui);
+        let ring = boxes(&scene)
+            .into_iter()
+            .find(|q| q.border_widths[0] > 0)
+            .expect("the ring")
+            .rect;
+        let dot = colored(&scene, C.primary).pop().expect("the dot").rect;
+        assert_eq!(dot.width, dot.height);
+        assert_eq!(
+            (dot.x - ring.x, dot.y - ring.y),
+            (ring.right() - dot.right(), ring.bottom() - dot.bottom()),
+            "{dot:?} in {ring:?} at {n}"
+        );
+    }
+}
+
 #[test]
 fn a_disabled_radio_button_is_faded() {
     let mut ui = start_ui(|| {
