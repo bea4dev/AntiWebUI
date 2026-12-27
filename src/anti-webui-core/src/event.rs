@@ -209,6 +209,8 @@ pub enum ScrollSource {
     Wheel,
     /// Fingers on a touch surface. Deltas are in physical pixels.
     Touchpad,
+    /// A finger on a touchscreen, which the content stays under. Deltas are in physical pixels.
+    Touch,
     /// Anything else. Deltas are in physical pixels.
     Unknown,
 }
@@ -230,6 +232,17 @@ pub enum ScrollPhase {
     /// Motion from inertia.
     Momentum,
     MomentumEnded,
+}
+
+/// What a finger on a touchscreen did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TouchPhase {
+    Began,
+    Moved,
+    Ended,
+    /// The system took it for something of its own: it isn't a tap, and what it was moving should
+    /// go back.
+    Cancelled,
 }
 
 /// Where a pinch is in a gesture.
@@ -304,6 +317,15 @@ pub enum WindowEvent {
         modifiers: Modifiers,
         source: ScrollSource,
         phase: ScrollPhase,
+        /// Milliseconds, monotonic, platform-defined origin.
+        time: u32,
+    },
+    /// A finger on a touchscreen, one at a time. Whether it taps, scrolls or drags is worked out
+    /// from what is under it, so the platform only says where it is.
+    Touch {
+        position: PointF,
+        phase: TouchPhase,
+        modifiers: Modifiers,
         /// Milliseconds, monotonic, platform-defined origin.
         time: u32,
     },

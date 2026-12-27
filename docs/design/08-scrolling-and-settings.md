@@ -25,7 +25,7 @@ macOS と Windows の摩擦を自前で計算して揃えることはしない�
 ```rust
 WindowEvent::Scroll {
     position, delta_x, delta_y, modifiers,
-    source: ScrollSource, // Wheel | Touchpad | Unknown
+    source: ScrollSource, // Wheel | Touchpad | Touch | Unknown
     phase: ScrollPhase,
     time: u32,            // ミリ秒。速度の計算に使う
 }
@@ -47,9 +47,29 @@ pub enum ScrollPhase {
 |---|---|
 | `Wheel` | ノッチ × `wheel_step` × スケール |
 | `Touchpad` | delta × `touchpad_factor`（Wayland の `axis` は渡す前に 5 倍） |
+| `Touch` | delta そのまま（内容が指に付いてくる） |
 | `Unknown` | delta そのまま |
 
 `on_scroll` のハンドラには、変換後の物理ピクセルと `source` / `phase` を渡す。自前の慣性でも OS の慣性でも `Lifted` → `Momentum` … → `MomentumEnded` の順で届くので、アプリは区別しなくてよい。`Held` だけはハンドラに届けない。慣性を止めた結果として `MomentumEnded` が届く。
+
+## タッチ
+
+タッチスクリーンの指は `WindowEvent::Touch` で届く。プラットフォームは指の位置（`Began`、`Moved`、`Ended`、`Cancelled`）だけを伝え、何をしたことになるかは `touch.rs` が指の下にあるものから決める。プラットフォーム側でマウスのイベントに置き換えると、スライダーの上かどうかが分からず、スクロールの始まりに送る「離した」がクリックになってしまう。
+
+触れた時点では、マウスで押したのと同じに扱う。その後は次のとおり。
+
+| 指の下 | 論理 8px（`TAP_SLOP`）未満 | 8px 以上動いた |
+|---|---|---|
+| 押すだけでつかめるもの（`grab_threshold(0.0)`。スライダーなど）、スクロールバー | 最初から指に付いて動く | 同じ |
+| ほかの `on_grab`（並べ替えなど） | タップ | 指に付いて動く |
+| `draggable`、選択した文字 | タップ | その向きにスクロールできればスクロール、できなければドラッグ |
+| それ以外 | タップ | スクロール |
+
+- スクロールになったら、押したことを取り消す。`pointer_up` は届くがクリックにはならない。
+- `Cancelled` もクリックにしない。つかんでいたものには `GrabPhase::Cancel` が届く。
+- 離したあとはポインタが無いのと同じで、何もホバーしない。スクロール中もホバーしない。
+- 慣性の初速は指の速さそのまま。0.4 倍（`FLING_SPEED_RATIO`）はタッチパッドの換算に合わせた値なので掛けない。
+- `on_grab` は向きによらずスクロールより優先する。並べ替えるリストをスクロールさせたいときは、つまみだけに `on_grab` を付ける。
 
 ## ジェスチャの固定（ラッチ）
 

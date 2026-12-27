@@ -2,8 +2,7 @@
 
 #![cfg(target_os = "linux")]
 
-use anti_webui_core::event::{PointerButton, ScrollPhase, ScrollSource, WindowEvent};
-use anti_webui_core::geometry::PointF;
+use anti_webui_core::event::{TouchPhase, WindowEvent};
 use anti_webui_core::layer::{Anchor, Layer, LayerSpec};
 use anti_webui_wayland::{Ctx, WaylandHandler, WindowOptions, run};
 use std::sync::{Arc, mpsc};
@@ -333,137 +332,83 @@ fn setup() -> World {
     world
 }
 
+/// Where the finger was said to be, what it did and when.
+fn touches(events: &[WindowEvent]) -> Vec<(f32, f32, TouchPhase, u32)> {
+    events
+        .iter()
+        .map(|e| match e {
+            WindowEvent::Touch {
+                position,
+                phase,
+                time,
+                ..
+            } => (position.x, position.y, *phase, *time),
+            e => panic!("only touches were expected, not {e:?}"),
+        })
+        .collect()
+}
+
 #[test]
-fn touch_tap_scroll_cancel_and_capability_release() {
+fn the_first_finger_is_told_until_it_goes_and_the_touchscreen_is_let_go_of() {
+    use TouchPhase::*;
     let mut w = setup();
     let surface = w.state.surface.as_ref().unwrap().clone();
     let touch = w.state.touch.as_ref().unwrap().clone();
 
-    // 1. Tap on layer-shell surface (Down -> small Motion -> Up).
     touch.down(1, 100, &surface, 0, 50.0, 20.0);
     touch.frame();
-    let evs = w.collect_events("touch down", 2);
-    assert!(matches!(
-        evs[0],
-        WindowEvent::PointerMoved {
-            position: PointF { x: 50.0, y: 20.0 },
-            ..
-        }
-    ));
-    assert!(matches!(
-        evs[1],
-        WindowEvent::PointerButton {
-            position: PointF { x: 50.0, y: 20.0 },
-            button: PointerButton::Primary,
-            pressed: true,
-            time: 100,
-            ..
-        }
-    ));
-
-    // Second finger is ignored.
+    // A second finger is left alone.
     touch.down(2, 105, &surface, 1, 80.0, 20.0);
     touch.motion(106, 1, 120.0, 20.0);
     touch.up(3, 107, 1);
     touch.frame();
-
-    // Small jitter below threshold stays a tap.
     touch.motion(110, 0, 52.0, 22.0);
     touch.frame();
+    // One goes as another comes, all at once.
     touch.up(4, 120, 0);
+    touch.down(5, 120, &surface, 2, 10.0, 5.0);
     touch.frame();
-    let evs = w.collect_events("touch tap up", 1);
-    assert!(matches!(
-        evs[0],
-        WindowEvent::PointerButton {
-            position: PointF { x: 50.0, y: 20.0 },
-            button: PointerButton::Primary,
-            pressed: false,
-            time: 120,
-            ..
-        }
-    ));
-
-    // 2. Drag past threshold transitions to diagonal scroll and lifts on Up.
-    touch.down(5, 200, &surface, 0, 100.0, 100.0);
-    touch.frame();
-    w.collect_events("scroll down", 2);
-
-    touch.motion(210, 0, 88.0, 84.0);
-    touch.frame();
-    let evs = w.collect_events("scroll began", 3);
-    assert!(matches!(
-        evs[0],
-        WindowEvent::PointerButton {
-            button: PointerButton::Primary,
-            pressed: false,
-            time: 210,
-            ..
-        }
-    ));
-    assert!(matches!(evs[1], WindowEvent::PointerLeft));
-    assert!(matches!(
-        evs[2],
-        WindowEvent::Scroll {
-            delta_x,
-            delta_y,
-            source: ScrollSource::Unknown,
-            phase: ScrollPhase::Began,
-            time: 210,
-            ..
-        } if (delta_x - 12.0).abs() < 0.01 && (delta_y - 16.0).abs() < 0.01
-    ));
-
-    touch.motion(220, 0, 83.0, 74.0);
-    touch.frame();
-    let evs = w.collect_events("scroll moved", 1);
-    assert!(matches!(
-        evs[0],
-        WindowEvent::Scroll {
-            delta_x,
-            delta_y,
-            source: ScrollSource::Unknown,
-            phase: ScrollPhase::Moved,
-            time: 220,
-            ..
-        } if (delta_x - 5.0).abs() < 0.01 && (delta_y - 10.0).abs() < 0.01
-    ));
-
-    touch.up(6, 230, 0);
-    touch.frame();
-    let evs = w.collect_events("scroll lifted", 1);
-    assert!(matches!(
-        evs[0],
-        WindowEvent::Scroll {
-            source: ScrollSource::Unknown,
-            phase: ScrollPhase::Lifted { fling: true },
-            time: 230,
-            ..
-        }
-    ));
-
-    // 3. Cancel while pressed releases button and sends PointerLeft.
-    touch.down(7, 300, &surface, 0, 40.0, 10.0);
-    touch.frame();
-    w.collect_events("cancel down", 2);
+    let events = w.collect_events("two touches", 4);
+    assert_eq!(
+        touches(&events),
+        [
+            (50.0, 20.0, Began, 100),
+            (52.0, 22.0, Moved, 110),
+            (52.0, 22.0, Ended, 120),
+            (10.0, 5.0, Began, 120),
+        ]
+    );
 
     touch.cancel();
-    let evs = w.collect_events("touch cancel", 2);
-    assert!(matches!(
-        evs[0],
-        WindowEvent::PointerButton {
-            button: PointerButton::Primary,
-            pressed: false,
-            ..
-        }
-    ));
-    assert!(matches!(evs[1], WindowEvent::PointerLeft));
+    let events = w.collect_events("a cancelled touch", 1);
+    assert_eq!(touches(&events), [(10.0, 5.0, Cancelled, 120)]);
 
-    // 4. Removing Capability::Touch releases wl_touch.
+    // The touchscreen goes with a finger on it.
+    touch.down(6, 200, &surface, 0, 40.0, 10.0);
+    touch.frame();
+    w.collect_events("a touch", 1);
     w.state
         .seat
         .as_ref()
         .unwrap()
         .capabilities(wl_seat::Capability::empty());
+    let events = w.collect_events("a touch that ends with the touchscreen", 1);
+    assert_eq!(touches(&events), [(40.0, 10.0, Cancelled, 200)]);
     w.until("touch released", |w| w.state.touch_released);
+
+    // It comes back, and goes with the window.
+    w.state.touch = None;
+    w.state.touch_released = false;
+    w.state
+        .seat
+        .as_ref()
+        .unwrap()
+        .capabilities(wl_seat::Capability::Touch);
+    w.until("touch bound again", |w| w.state.touch.is_some());
+    w.asks.send(Ask::Exit).unwrap();
+    // Something has to arrive for the window to look at what it was asked.
+    let touch = w.state.touch.as_ref().unwrap().clone();
+    touch.down(7, 300, &surface, 0, 40.0, 10.0);
+    touch.frame();
+    w.until("touch released with the window", |w| w.state.touch_released);
 }

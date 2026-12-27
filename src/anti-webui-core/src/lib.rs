@@ -39,6 +39,7 @@ mod svg_file;
 pub mod task;
 pub mod text;
 pub mod time;
+mod touch;
 #[doc(hidden)]
 pub mod tree;
 #[doc(hidden)]

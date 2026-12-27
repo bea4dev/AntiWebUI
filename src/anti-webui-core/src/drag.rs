@@ -512,6 +512,16 @@ pub(crate) struct Gesture {
 }
 
 impl Gesture {
+    /// Whether pressing is enough to grab it.
+    pub fn is_immediate(&self) -> bool {
+        !self.drags && self.threshold <= 0.0
+    }
+
+    /// Whether it is dragged to somewhere that takes it, and not only moved.
+    pub fn carries_data(&self) -> bool {
+        self.drags
+    }
+
     pub fn eats_click(&self) -> bool {
         self.started && (self.moved || self.cancelled)
     }
@@ -780,7 +790,7 @@ impl Ui {
         let Some(g) = self.press.as_mut().and_then(|p| p.gesture.as_mut()) else {
             return;
         };
-        let (immediate, grabbing) = (!g.drags && g.threshold <= 0.0, g.shows_grabbing);
+        let (immediate, grabbing) = (g.is_immediate(), g.shows_grabbing);
         if grabbing {
             self.set_cursor(CursorIcon::Grabbing);
         }

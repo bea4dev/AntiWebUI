@@ -22,6 +22,7 @@ use crate::text::editor::EditorOutcome;
 use crate::text::selection::{self, Granularity};
 use crate::text::with_text;
 use crate::time::{Duration, Instant};
+use crate::touch::Touch;
 use crate::tree::{Document, Handler, Node, NodeId, NodeKind, popup_id, popup_node, with_doc};
 use crate::view::IntoView;
 use anti_webui_style::{AlignItems, Display, FlexDirection, Overflow, Style, UserSelect};
@@ -91,15 +92,17 @@ pub struct Ui {
     /// The pointer hasn't moved since it came in or since a key was typed: nothing more is taken
     /// as hovered. What comes under it then got there itself, by coming up or moving under it,
     /// and isn't being pointed at; what was hovered stays while it is still under it.
-    pointer_still: bool,
+    pub(crate) pointer_still: bool,
     pub(crate) modifiers: Modifiers,
     pub(crate) press: Option<Press>,
+    /// The finger on the touchscreen.
+    pub(crate) touch: Option<Touch>,
     /// What is being dragged.
     pub(crate) drag: Option<DragSession>,
     /// What scrolls because of something held near its edge.
     pub(crate) edge: Option<EdgeScroll>,
     pub(crate) platform_drag: bool,
-    last_click: Option<(u32, PointF, PointerButton, u32)>,
+    pub(crate) last_click: Option<(u32, PointF, PointerButton, u32)>,
     /// The focus being set is reached with the keyboard.
     focus_by_keyboard: bool,
     pub(crate) cursor: Option<CursorIcon>,
@@ -199,6 +202,7 @@ impl Ui {
                 let was = crate::window::blocked();
                 crate::window::modal_child(opened);
                 if !was && crate::window::blocked() {
+                    self.touch = None;
                     self.cancel_press();
                     self.end_scroll_gesture();
                     self.set_hovered(Vec::new());
@@ -234,6 +238,7 @@ impl Ui {
             pointer_still: false,
             modifiers: Modifiers::default(),
             press: None,
+            touch: None,
             drag: None,
             edge: None,
             platform_drag: false,
@@ -845,6 +850,7 @@ impl Ui {
                     | WindowEvent::PointerEntered { .. }
                     | WindowEvent::PointerButton { .. }
                     | WindowEvent::Scroll { .. }
+                    | WindowEvent::Touch { .. }
                     | WindowEvent::Pinch { .. }
                     | WindowEvent::Key(_)
                     | WindowEvent::Ime(_)
@@ -924,6 +930,15 @@ impl Ui {
                 self.modifiers = modifiers;
                 self.pointer_still = false;
                 self.scroll(position, delta_x, delta_y, source, phase, time);
+            }
+            WindowEvent::Touch {
+                position,
+                phase,
+                modifiers,
+                time,
+            } => {
+                self.modifiers = modifiers;
+                self.touch(position, phase, time);
             }
             WindowEvent::Pinch {
                 position,
@@ -1209,7 +1224,7 @@ impl Ui {
         self.start_requested_drag();
     }
 
-    fn pointer_down(&mut self, p: PointF, button: PointerButton, time: u32) {
+    pub(crate) fn pointer_down(&mut self, p: PointF, button: PointerButton, time: u32) {
         self.drop_stale_drag();
         self.ensure_layout();
         let target = self.hit_test(p);
@@ -1366,7 +1381,7 @@ impl Ui {
         self.gesture_pressed(p);
     }
 
-    fn pointer_up(&mut self, p: PointF, button: PointerButton) {
+    pub(crate) fn pointer_up(&mut self, p: PointF, button: PointerButton) {
         if self.drag_released(p) {
             return;
         }
@@ -1473,7 +1488,7 @@ impl Ui {
 
     /// Ends a press that will never see its release (e.g. the window lost focus), so handlers
     /// waiting for `pointer_up` do not stay stuck.
-    fn cancel_press(&mut self) {
+    pub(crate) fn cancel_press(&mut self) {
         self.edge = None;
         let Some(press) = self.press.take() else {
             return;
@@ -1497,7 +1512,7 @@ impl Ui {
         set_active(Vec::new());
     }
 
-    fn scroll(
+    pub(crate) fn scroll(
         &mut self,
         p: PointF,
         dx: f32,
@@ -1509,7 +1524,7 @@ impl Ui {
         let factor = with_settings(|s| match source {
             ScrollSource::Wheel => s.scroll.wheel_step * with_doc(|d| d.scale).as_f64() as f32,
             ScrollSource::Touchpad => s.scroll.touchpad_factor,
-            ScrollSource::Unknown => 1.0,
+            ScrollSource::Touch | ScrollSource::Unknown => 1.0,
         });
         let (dx, dy) = (dx * factor, dy * factor);
         match phase {
@@ -1549,7 +1564,7 @@ impl Ui {
     }
 
     /// The nodes a gesture at a point goes to, innermost first.
-    fn gesture_chain(&mut self, p: PointF) -> Option<Vec<NodeId>> {
+    pub(crate) fn gesture_chain(&mut self, p: PointF) -> Option<Vec<NodeId>> {
         self.ensure_layout();
         let target = self.hit_test(p).filter(|&t| {
             // Open menus take the input.
@@ -1627,6 +1642,11 @@ impl Ui {
         g.lifted = true;
         let velocity = g.velocity.velocity(time);
         let since_last = g.velocity.since_last(time);
+        // What a finger lets go of keeps its speed.
+        let ratio = match g.source {
+            ScrollSource::Touch => 1.0,
+            _ => FLING_SPEED_RATIO,
+        };
         self.deliver_scroll(Some(p), 0.0, 0.0, ScrollPhase::Lifted { fling });
         let booster = self.booster.take();
         let (scale, size) = with_doc(|d| (d.scale.as_f64() as f32, d.viewport));
@@ -1635,10 +1655,7 @@ impl Ui {
             .then_some(velocity)
             .flatten()
             .and_then(|v| {
-                let v = (
-                    v.0 / scale * FLING_SPEED_RATIO,
-                    v.1 / scale * FLING_SPEED_RATIO,
-                );
+                let v = (v.0 / scale * ratio, v.1 / scale * ratio);
                 let (v, boost) = booster
                     .as_ref()
                     .and_then(|b| b.boost(time, v))
@@ -1667,7 +1684,7 @@ impl Ui {
 
     /// Ends the current gesture and its inertia. Inertia from the platform is ignored from here
     /// on, up to the next gesture.
-    fn end_scroll_gesture(&mut self) {
+    pub(crate) fn end_scroll_gesture(&mut self) {
         self.fling = None;
         if self.gesture.as_ref().is_some_and(|g| g.lifted) {
             self.deliver_scroll(None, 0.0, 0.0, ScrollPhase::MomentumEnded);
@@ -1751,8 +1768,9 @@ impl Ui {
                 {
                     self.pointer_moved(p)
                 }
-                Some(p) => self.update_hover(p),
-                None => {}
+                // A finger that scrolls isn't pointing at anything.
+                Some(p) if source != ScrollSource::Touch => self.update_hover(p),
+                _ => {}
             }
         }
         if moving {
