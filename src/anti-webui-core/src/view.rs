@@ -786,6 +786,14 @@ macro_rules! element_methods {
             self
         }
 
+        /// Takes a copy of what is dropped here where it may be either copied or moved, without a
+        /// key held for that: for a place that only keeps things, where what they came from
+        /// shouldn't lose them. What may only be moved is still moved.
+        pub fn drop_copies(mut self) -> Self {
+            self.cfg.drop.copies = true;
+            self
+        }
+
         /// Takes files of the system dropped here, by their paths. In a browser there are none:
         /// use [`on_files`](Self::on_files).
         pub fn on_drop_files(

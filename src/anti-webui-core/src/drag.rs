@@ -428,6 +428,8 @@ pub(crate) struct DropConfig {
     /// For files that are pasted, too.
     pub files: Vec<FilesHandler>,
     pub hover: Option<Rc<dyn Fn(bool)>>,
+    /// What may be copied or moved is copied, without a key saying so.
+    pub copies: bool,
 }
 
 impl DropConfig {
@@ -565,6 +567,8 @@ pub(crate) struct DragSession {
     /// The last thing the platform was told about it.
     told: Option<(String, DragAction)>,
     position: PointF,
+    /// The platform took it out of this window, so `position` is only where it last was.
+    outside: bool,
     preview: Option<Owner>,
     /// External data is on its way to here.
     awaiting: Option<(NodeId, Accept, DragAction, PointF)>,
@@ -604,11 +608,12 @@ pub fn dragged<T: Clone + 'static>() -> Option<T> {
     dragged_signal().with(|v| v.as_ref().and_then(|v| (**v).downcast_ref::<T>().cloned()))
 }
 
-fn action_for(allowed: DragActions, modifiers: Modifiers) -> DragAction {
+/// `copies` says that where it goes would rather have a copy.
+fn action_for(allowed: DragActions, modifiers: Modifiers, copies: bool) -> DragAction {
     match allowed {
         DragActions::Move => DragAction::Move,
         DragActions::Copy => DragAction::Copy,
-        DragActions::Both if modifiers.copies_drag() => DragAction::Copy,
+        DragActions::Both if copies || modifiers.copies_drag() => DragAction::Copy,
         DragActions::Both => DragAction::Move,
     }
 }
@@ -1077,6 +1082,7 @@ impl Ui {
             over: None,
             told: None,
             position: p,
+            outside: false,
             preview,
             awaiting: None,
             dropped: false,
@@ -1150,7 +1156,13 @@ impl Ui {
     fn deliver_own_drop(&mut self, p: PointF, action: Option<DragAction>) -> Option<DragAction> {
         let session = self.drag.as_ref()?;
         let (node, accept) = session.over.clone()?;
-        let action = action.unwrap_or_else(|| action_for(session.allowed, self.modifiers));
+        let action = action.unwrap_or_else(|| {
+            let copies = with_doc(|d| {
+                let drop = d.get(node).and_then(|n| n.listeners.drop.as_ref());
+                drop.is_some_and(|c| c.copies)
+            });
+            action_for(session.allowed, self.modifiers, copies)
+        });
         let (value, type_id) = (session.value.clone(), session.type_id);
         let bytes = match &accept {
             Accept::Mime(mime) | Accept::Edit(mime) | Accept::Files(mime) => session
@@ -1338,7 +1350,7 @@ impl Ui {
         let Some(session) = self.drag.as_ref() else {
             return;
         };
-        if session.dropped || session.awaiting.is_some() {
+        if session.dropped || session.outside || session.awaiting.is_some() {
             return;
         }
         let p = session.position;
@@ -1379,7 +1391,9 @@ impl Ui {
         let action = if session.mode == Mode::External && copies {
             DragAction::Copy
         } else {
-            action_for(session.allowed, self.modifiers)
+            let drop = next.as_ref().and_then(|(_, _, drop)| drop.as_ref());
+            let copies = drop.is_some_and(|c| c.copies);
+            action_for(session.allowed, self.modifiers, copies)
         };
         if session.mode == Mode::Inside {
             let cursor = match (&next, action) {
@@ -1457,6 +1471,7 @@ impl Ui {
                 match &mut self.drag {
                     Some(session) => {
                         session.position = position;
+                        session.outside = false;
                         session.told = None;
                     }
                     None => {
@@ -1475,6 +1490,7 @@ impl Ui {
                             over: None,
                             told: None,
                             position,
+                            outside: false,
                             preview: None,
                             awaiting: None,
                             dropped: false,
@@ -1503,6 +1519,7 @@ impl Ui {
                 self.set_over(None);
                 if let Some(session) = &mut self.drag {
                     session.told = None;
+                    session.outside = true;
                 }
                 if self.drag.as_ref().is_some_and(|s| s.mode == Mode::External) {
                     self.end_drag(None);
