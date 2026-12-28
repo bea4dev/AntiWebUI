@@ -2,8 +2,8 @@
 //! shows. See `docs/design/29-content-visibility.md`.
 
 use anti_webui_core::Ui;
-use anti_webui_core::event::WindowEvent;
-use anti_webui_core::geometry::{Scale, SizeI};
+use anti_webui_core::event::{Modifiers, ScrollPhase, ScrollSource, WindowEvent};
+use anti_webui_core::geometry::{PointF, Scale, SizeI};
 use anti_webui_core::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -174,4 +174,76 @@ fn what_is_held_stays_unless_scrolled_to_the_start() {
     scroller.scroll_to(0.0, 60.0);
     assert_eq!(grow(400.0), 80);
     assert_eq!(grow(200.0), 80);
+}
+
+/// Scrolls by `dy`, as the user does.
+fn scroll(ui: &mut Ui, dy: f32) {
+    ui.handle_event(WindowEvent::Scroll {
+        position: PointF::new(200.0, 100.0),
+        delta_x: 0.0,
+        delta_y: dy,
+        modifiers: Modifiers::default(),
+        source: ScrollSource::Unknown,
+        phase: ScrollPhase::Single,
+        time: 0,
+    });
+    ui.update();
+}
+
+#[test]
+fn what_stays_at_its_end_does_until_it_is_scrolled_up() {
+    for scale in [Scale(120), Scale(210)] {
+        let (scroller, last) = (node_ref(), node_ref());
+        let (above, below) = (signal(1000.0f32), signal(50.0f32));
+        let mut ui = Ui::new(move || {
+            let part = |h: Signal<f32>| div().flex_none().dyn_style(move |s| s.h(h.get()));
+            div()
+                .size_full()
+                .border(3.0_f32)
+                .p(10.0_f32)
+                .overflow_y_scroll()
+                .stay_at_end()
+                .node_ref(scroller)
+                .child(part(above))
+                .child(part(below).node_ref(last))
+        });
+        resize(&mut ui, 300, scale);
+        // The end of the last one is where the padding begins.
+        let from_end = || {
+            let height = scroller.rect().unwrap().height;
+            let rect = last.rect().unwrap();
+            height - scale.px(13.0) - rect.bottom()
+        };
+        assert_eq!(from_end(), 0, "it starts there");
+        below.set(120.0);
+        ui.update();
+        assert_eq!(from_end(), 0);
+        above.set(400.0);
+        ui.update();
+        assert_eq!(from_end(), 0);
+        resize(&mut ui, 180, scale);
+        assert_eq!(from_end(), 0);
+        resize(&mut ui, 300, scale);
+        assert_eq!(from_end(), 0);
+
+        scroll(&mut ui, -40.0);
+        let at = scroller.scroll_offset().y;
+        below.set(500.0);
+        ui.update();
+        assert_eq!(scroller.scroll_offset().y, at, "someone reads there");
+        scroll(&mut ui, 1e6);
+        assert_eq!(from_end(), 0);
+        below.set(700.0);
+        ui.update();
+        assert_eq!(from_end(), 0);
+
+        // With little in it there is nothing to scroll, and then there is.
+        above.set(10.0);
+        below.set(10.0);
+        ui.update();
+        assert_eq!(scroller.scroll_offset().y, 0.0);
+        below.set(2000.0);
+        ui.update();
+        assert_eq!(from_end(), 0);
+    }
 }

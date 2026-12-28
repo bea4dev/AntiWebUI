@@ -3,7 +3,7 @@
 //! contents. See `docs/design/29-content-visibility.md`.
 
 use crate::geometry::{RectF, RectI};
-use crate::tree::{Document, NodeId};
+use crate::tree::{Document, Node, NodeId};
 use anti_webui_style::{ContentVisibility, Overflow};
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +27,8 @@ pub(crate) struct Visibility {
     /// For each scroller with contents that change: a node in its view, and how far down its
     /// content that is, which stays the same.
     anchors: Vec<(NodeId, NodeId, i32)>,
+    /// The scrollers with `stay_at_end`.
+    pub stay_at_end: HashSet<NodeId>,
     /// How long nodes to scroll to have waited.
     waited: u8,
 }
@@ -239,10 +241,38 @@ pub(crate) fn hold_unless_at_start(doc: &mut Document, id: NodeId) -> bool {
     holds
 }
 
-/// After layout: what is around the anchors took its real size, so their scrollers move by as much
-/// as they did, and what shows stays where it was.
-pub(crate) fn keep_in_place(doc: &mut Document) {
-    for (scroller, anchor, before) in std::mem::take(&mut doc.visibility.anchors) {
+/// Before layout: those of the scrollers with `stay_at_end` that are at their end. One that was never
+/// laid out is.
+pub(crate) fn at_end(doc: &mut Document) -> Vec<NodeId> {
+    let nodes = &doc.nodes;
+    let ends = &mut doc.visibility.stay_at_end;
+    ends.retain(|id| nodes.contains_key(*id));
+    let near = doc.scale.px_min1(1.0);
+    let at_end = |id: &NodeId| nodes[*id].scroll.y >= furthest(&nodes[*id]) - near;
+    ends.iter().copied().filter(at_end).collect()
+}
+
+/// How far down a node can scroll, as of the last layout. Its place is not needed for that.
+fn furthest(n: &Node) -> i32 {
+    let border = &n.resolved.border;
+    let view = (n.rect.height - border.top - border.bottom).max(0);
+    (n.content_size.height - view).max(0)
+}
+
+/// After layout: those that were `at_end` are again. For the others, what is around the anchors took
+/// its real size, so their scrollers move by as much as they did, and what shows stays where it was.
+pub(crate) fn keep_in_place(doc: &mut Document, at_end: Vec<NodeId>) {
+    let mut anchors = std::mem::take(&mut doc.visibility.anchors);
+    anchors.retain(|(scroller, ..)| !at_end.contains(scroller));
+    for scroller in at_end {
+        let s = &mut doc.nodes[scroller];
+        let end = furthest(s);
+        if s.scroll.y != end {
+            s.scroll.y = end;
+            doc.mark_scrolled(scroller);
+        }
+    }
+    for (scroller, anchor, before) in anchors {
         let Some(after) = offset_in(doc, anchor, scroller) else {
             continue;
         };

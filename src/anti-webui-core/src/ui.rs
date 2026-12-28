@@ -420,8 +420,9 @@ impl Ui {
                     doc.dirty.style = false;
                 }
                 if doc.dirty.layout {
+                    let at_end = crate::visibility::at_end(doc);
                     layout_document(doc, ts);
-                    crate::visibility::keep_in_place(doc);
+                    crate::visibility::keep_in_place(doc, at_end);
                     doc.dirty.layout = false;
                     doc.dirty.position = true;
                     changed = true;
