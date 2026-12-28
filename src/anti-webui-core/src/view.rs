@@ -201,6 +201,13 @@ impl NodeRef {
         });
     }
 
+    /// Keeps the node where it shows while what is around it changes size in the next layout: what
+    /// scrolls it moves by as much as the node does. What is scrolled to its start stays there, so
+    /// something new above the node shows (CSS scroll anchoring).
+    pub fn hold_in_place(&self) {
+        self.in_window(|id| with_doc(|d| d.hold_in_place(id)));
+    }
+
     /// Whether a point of the window, like [`PointerEvent::position`], is on a scrollbar of this
     /// node or of what it is in, where pressing drags the bar rather than anything else.
     ///
@@ -509,7 +516,11 @@ impl ElementConfig {
             node.listeners.drop = Some(Rc::new(self.drop));
         }
         node.focusable |= self.focusable;
+        let watched = node.listeners.visible_part.is_some();
         let id = create_node(node);
+        if watched {
+            with_doc(|d| d.visibility.watched.insert(id, None));
+        }
         if let Some(f) = self.sheet {
             effect(move || {
                 let sheet = f();
@@ -861,6 +872,21 @@ macro_rules! element_methods {
                 Some(old) => Rc::new(move |w, h| {
                     old(w, h);
                     f(w, h);
+                }),
+                None => Rc::new(f),
+            });
+            self
+        }
+
+        /// Called with the part of the node that shows, from its own top left in logical pixels, when
+        /// it first has a place and whenever that part changes: by scrolling anything around the
+        /// node, by layout, or with the window. The part is empty while none of the node shows. It
+        /// comes before anything is painted, so what `f` puts into the node is there in time.
+        pub fn on_visible_part(mut self, f: impl Fn(crate::geometry::RectF) + 'static) -> Self {
+            self.cfg.listeners.visible_part = Some(match self.cfg.listeners.visible_part.take() {
+                Some(old) => Rc::new(move |r| {
+                    old(r);
+                    f(r);
                 }),
                 None => Rc::new(f),
             });

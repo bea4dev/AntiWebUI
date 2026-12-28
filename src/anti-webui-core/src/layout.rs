@@ -617,6 +617,14 @@ fn resolve_node(
         }
         doc.visibility.check = true;
     }
+    let ends = node.computed.stays_at_end && node.computed.overflow_y == Overflow::Scroll;
+    if ends != doc.visibility.stay_at_end.contains(&id) {
+        if ends {
+            doc.visibility.stay_at_end.insert(id);
+        } else {
+            doc.visibility.stay_at_end.remove(&id);
+        }
+    }
     if let NodeKind::Text(t) = &mut node.kind
         && let Some(rich) = &mut t.rich
         && (changed || rich.resolved.len() != rich.spans.len())
