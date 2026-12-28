@@ -2,7 +2,7 @@
 
 use crate::drag::{DropConfig, GestureConfig};
 use crate::event::{KeyboardEvent, PinchEvent, PointerEvent, ScrollEvent};
-use crate::geometry::{Affine, PointF, PointI, RectI, Scale, SizeI};
+use crate::geometry::{Affine, PointF, PointI, RectF, RectI, Scale, SizeI};
 use crate::layout::{MeasureCache, MeasureKey, Resolved, child_clip};
 use crate::platform::{Placement, PlatformRequest, PopupId, PopupKind, PopupParams};
 use crate::scene::Scene;
@@ -42,6 +42,7 @@ pub struct Listeners {
     pub focus_visible: Option<Rc<dyn Fn(bool)>>,
     pub scrolled: Option<Rc<dyn Fn(PointF)>>,
     pub resized: Option<Rc<dyn Fn(f32, f32)>>,
+    pub visible_part: Option<Rc<dyn Fn(RectF)>>,
     pub(crate) gesture: Option<Rc<GestureConfig>>,
     pub(crate) drop: Option<Rc<DropConfig>>,
 }
@@ -982,6 +983,18 @@ impl Document {
             space = next;
         }
         rect
+    }
+
+    /// See [`NodeRef::hold_in_place`](crate::view::NodeRef::hold_in_place). Whether the node is held:
+    /// it is not where nothing scrolls it, or that is at its start.
+    pub fn hold_in_place(&mut self, id: NodeId) -> bool {
+        crate::visibility::hold_unless_at_start(self, id)
+    }
+
+    /// What `on_visible_part` tells of a node, as of the last layout.
+    pub fn visible_part_of(&self, id: NodeId) -> Option<RectF> {
+        let shows = self.nodes.get(id)?.visible;
+        shows.then(|| crate::visibility::visible_part(self, id))
     }
 
     /// Whether any of a rectangle in a node's coordinates could be seen.

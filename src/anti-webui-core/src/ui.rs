@@ -374,6 +374,7 @@ impl Ui {
             }
             // What depends on the size of a node gets it before anything is painted.
             self.report_resized();
+            self.report_visible_parts();
             if !with_doc(|d| Self::needs_update(d)) {
                 break;
             }
@@ -392,6 +393,18 @@ impl Ui {
             });
             if let Some((f, w, h)) = found {
                 batch(|| f(w, h));
+            }
+        }
+    }
+
+    fn report_visible_parts(&mut self) {
+        for id in with_doc(|d| std::mem::take(&mut d.visibility.news)) {
+            let found = with_doc(|d| {
+                let part = (*d.visibility.watched.get(&id)?)?;
+                Some((d.get(id)?.listeners.visible_part.clone()?, part))
+            });
+            if let Some((f, part)) = found {
+                batch(|| f(part));
             }
         }
     }
