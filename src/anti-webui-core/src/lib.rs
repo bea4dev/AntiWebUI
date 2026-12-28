@@ -30,6 +30,7 @@ pub mod reactive;
 #[doc(hidden)]
 pub mod scene;
 mod scroll;
+mod scrollbar;
 pub mod settings;
 pub mod shader;
 pub mod shared;

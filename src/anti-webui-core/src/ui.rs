@@ -16,6 +16,7 @@ use crate::platform::{
 use crate::reactive::{Owner, batch, create_root};
 use crate::scene::Scene;
 use crate::scroll::{Booster, FLING_SPEED_RATIO, Fling, VelocityTracker};
+use crate::scrollbar::Thumb;
 use crate::settings::with_settings;
 use crate::text::edit::{EditOutcome, Motion};
 use crate::text::editor::EditorOutcome;
@@ -2757,7 +2758,8 @@ pub(crate) fn scroll_node(
     false
 }
 
-/// Hit-tests the scrollbar thumbs of `target`'s scroll containers.
+/// The scrollbar of `target`'s scroll containers at a point, whether it is a vertical one, and how far
+/// the point is from the start of its thumb.
 pub(crate) fn scrollbar_hit(
     doc: &Document,
     target: NodeId,
@@ -2773,23 +2775,18 @@ pub(crate) fn scrollbar_hit(
             continue;
         };
         let pad = n.padding_abs();
-        if n.computed.overflow_y == Overflow::Scroll
-            && n.content_size.height > pad.height
-            && p.x >= pad.right() as f32 - grab_width
-            && pad.contains(p)
-        {
-            let ratio = n.content_size.height as f32 / pad.height.max(1) as f32;
-            let grab = (p.y - pad.y as f32) * ratio - n.scroll.y as f32;
-            return Some((id, true, grab));
+        if !pad.contains(p) {
+            continue;
         }
-        if n.computed.overflow_x == Overflow::Scroll
-            && n.content_size.width > pad.width
-            && p.y >= pad.bottom() as f32 - grab_width
-            && pad.contains(p)
+        if p.x >= pad.right() as f32 - grab_width
+            && let Some(thumb) = Thumb::of(n, true, doc.scale)
         {
-            let ratio = n.content_size.width as f32 / pad.width.max(1) as f32;
-            let grab = (p.x - pad.x as f32) * ratio - n.scroll.x as f32;
-            return Some((id, false, grab));
+            return Some((id, true, p.y - thumb.rect.y as f32));
+        }
+        if p.y >= pad.bottom() as f32 - grab_width
+            && let Some(thumb) = Thumb::of(n, false, doc.scale)
+        {
+            return Some((id, false, p.x - thumb.rect.x as f32));
         }
     }
     None
@@ -2799,16 +2796,15 @@ fn scrollbar_drag(doc: &mut Document, id: NodeId, vertical: bool, grab: f32, p: 
     let Some(p) = doc.get(id).and_then(|n| doc.from_window(n, p)) else {
         return;
     };
+    let scale = doc.scale;
     let Some(n) = doc.get_mut(id) else { return };
-    let pad = n.padding_abs();
+    let Some(thumb) = Thumb::of(n, vertical, scale) else {
+        return;
+    };
     if vertical {
-        let ratio = n.content_size.height as f32 / pad.height.max(1) as f32;
-        let max = (n.content_size.height - pad.height).max(0);
-        n.scroll.y = (((p.y - pad.y as f32) * ratio - grab).round() as i32).clamp(0, max);
+        n.scroll.y = thumb.scroll_at(p.y - grab);
     } else {
-        let ratio = n.content_size.width as f32 / pad.width.max(1) as f32;
-        let max = (n.content_size.width - pad.width).max(0);
-        n.scroll.x = (((p.x - pad.x as f32) * ratio - grab).round() as i32).clamp(0, max);
+        n.scroll.x = thumb.scroll_at(p.x - grab);
     }
     doc.mark_scrolled(id);
 }
