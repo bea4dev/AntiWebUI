@@ -5,7 +5,9 @@ use anti_webui_core::event::*;
 use anti_webui_core::geometry::{PointF, RectI, Scale, SizeI};
 use anti_webui_core::platform::PlatformRequest;
 use anti_webui_core::prelude::*;
+use anti_webui_core::scene::Primitive;
 use anti_webui_core::text::selection;
+use anti_webui_core::time::Instant;
 use anti_webui_core::tree::with_doc;
 
 fn mount<V: IntoView>(scale: Scale, f: impl FnOnce() -> V) -> Ui {
@@ -540,4 +542,619 @@ fn only_the_primary_button_clicks_the_others_aux_click() {
         aux.get(),
         [Some(PointerButton::Secondary), Some(PointerButton::Middle)]
     );
+}
+
+fn middle_press(ui: &mut Ui, p: PointF) {
+    ui.handle_event(WindowEvent::PointerButton {
+        position: p,
+        button: PointerButton::Middle,
+        pressed: true,
+        modifiers: Modifiers::default(),
+        time: 0,
+    });
+    ui.handle_event(WindowEvent::PointerButton {
+        position: p,
+        button: PointerButton::Middle,
+        pressed: false,
+        modifiers: Modifiers::default(),
+        time: 5,
+    });
+    ui.update();
+}
+
+fn has_primary_paste(requests: &[PlatformRequest]) -> bool {
+    requests
+        .iter()
+        .any(|request| matches!(request, PlatformRequest::Paste(ClipboardKind::Primary)))
+}
+
+fn editor_fixture_with(
+    scale: Scale,
+    on_down: impl Fn(&PointerEvent) + 'static,
+) -> (Ui, EditorRef, NodeRef, NodeRef) {
+    let value = signal("hello world".to_owned());
+    let other_value = signal("other".to_owned());
+    let editor = editor_ref();
+    let host = node_ref();
+    let other = node_ref();
+    let mut ui = mount(scale, move || {
+        let editor_widget = text_editor()
+            .value(value)
+            .editor_ref(editor)
+            .node_ref(host)
+            .w_full()
+            .on_pointer_down(on_down);
+        div()
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(text_input().value(other_value).node_ref(other).w_full())
+            .child(editor_widget)
+    });
+    other.focus();
+    ui.update();
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "the other field starts focused"
+    );
+    (ui, editor, host, other)
+}
+
+fn editor_fixture(scale: Scale, claim: Option<PointerButton>) -> (Ui, EditorRef, NodeRef, NodeRef) {
+    editor_fixture_with(scale, move |event| {
+        if claim.is_some_and(|button| event.button == Some(button)) {
+            event.prevent_default();
+        }
+    })
+}
+
+fn edit_fixture(claim: Option<PointerButton>) -> (Ui, NodeRef, NodeRef) {
+    let value = signal("hello world".to_owned());
+    let other_value = signal("other".to_owned());
+    let field = node_ref();
+    let other = node_ref();
+    let mut ui = mount(Scale(120), move || {
+        div()
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(text_input().value(other_value).node_ref(other).w_full())
+            .child(
+                text_input()
+                    .value(value)
+                    .node_ref(field)
+                    .w_full()
+                    .on_pointer_down(move |event| {
+                        if claim.is_some_and(|button| event.button == Some(button)) {
+                            event.prevent_default();
+                        }
+                    }),
+            )
+    });
+    other.focus();
+    ui.update();
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "the other field starts focused"
+    );
+    (ui, field, other)
+}
+
+fn point_whose_drag_crosses_a_character(
+    editor: &EditorRef,
+    rect: RectI,
+    drag: f32,
+) -> (PointF, usize, usize) {
+    let y = rect.y as f32 + rect.height as f32 / 2.0;
+    let mut x = rect.x as f32 + 1.0;
+    while x + drag < rect.x as f32 + rect.width as f32 {
+        let from = editor.offset_at(PointF::new(x, y));
+        let to = editor.offset_at(PointF::new(x + drag, y));
+        if let (Some(from), Some(to)) = (from, to)
+            && from != to
+        {
+            return (PointF::new(x, y), from, to);
+        }
+        x += 1.0;
+    }
+    panic!("no drag of {drag} pixels crosses a character");
+}
+
+#[test]
+fn a_prevented_middle_press_on_an_editor_keeps_the_caret_focus_and_clipboard() {
+    let (mut ui, editor, host, other) = editor_fixture(Scale(120), Some(PointerButton::Middle));
+    editor.select(1, 3);
+    ui.update();
+    let before = editor.with(|data| (data.anchor, data.focus));
+    assert_eq!(before, Some((1, 3)));
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(host.rect().unwrap(), 0.5, 0.5));
+
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        before,
+        "a claimed middle press does not move the caret or collapse the selection"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed middle press does not move focus"
+    );
+    assert!(
+        !has_primary_paste(&ui.take_requests()),
+        "a claimed middle press does not ask to paste the primary selection"
+    );
+}
+
+#[test]
+fn a_plain_middle_press_on_an_editor_places_the_caret_and_pastes_primary() {
+    let (mut ui, editor, host, _other) = editor_fixture(Scale(120), None);
+    editor.select(0, 0);
+    ui.update();
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(host.rect().unwrap(), 0.5, 0.5));
+
+    assert_ne!(
+        editor.with(|data| (data.anchor, data.focus)),
+        Some((0, 0)),
+        "a plain middle press still places the caret"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        host.get(),
+        "a plain middle press still focuses the editor"
+    );
+    assert!(
+        has_primary_paste(&ui.take_requests()),
+        "a plain middle press still asks to paste the primary selection"
+    );
+}
+
+#[test]
+fn a_prevented_middle_press_on_an_edit_keeps_the_caret_focus_and_clipboard() {
+    let (mut ui, field, other) = edit_fixture(Some(PointerButton::Middle));
+    let id = field.get().expect("field node");
+    with_doc(|d| {
+        let edit = d.get_mut(id).unwrap().edit_mut().unwrap();
+        edit.select_range(1, 3);
+    });
+    ui.update();
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(field.rect().unwrap(), 0.5, 0.5));
+
+    let after = with_doc(|d| {
+        let edit = d.get(id)?.edit()?;
+        Some((edit.anchor, edit.focus))
+    });
+    assert_eq!(after, Some((1, 3)), "the selection stays as it was");
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed middle press does not move focus"
+    );
+    assert!(
+        !has_primary_paste(&ui.take_requests()),
+        "a claimed middle press does not ask to paste the primary selection"
+    );
+}
+
+#[test]
+fn a_plain_middle_press_on_an_edit_places_the_caret_and_pastes_primary() {
+    let (mut ui, field, _other) = edit_fixture(None);
+    let id = field.get().expect("field node");
+    with_doc(|d| {
+        let edit = d.get_mut(id).unwrap().edit_mut().unwrap();
+        edit.select_range(0, 0);
+    });
+    ui.update();
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(field.rect().unwrap(), 0.5, 0.5));
+
+    let after = with_doc(|d| {
+        let edit = d.get(id)?.edit()?;
+        Some((edit.anchor, edit.focus))
+    });
+    assert_ne!(
+        after,
+        Some((0, 0)),
+        "a plain middle press still places the caret"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        field.get(),
+        "a plain middle press still focuses the field"
+    );
+    assert!(
+        has_primary_paste(&ui.take_requests()),
+        "a plain middle press still asks to paste the primary selection"
+    );
+}
+
+#[test]
+fn a_prevented_primary_press_on_an_editor_waits_for_a_four_logical_pixel_drag() {
+    let scale = Scale(240);
+    let (mut ui, editor, host, other) = editor_fixture(scale, Some(PointerButton::Primary));
+    editor.select(1, 3);
+    ui.update();
+    let before = editor.with(|data| (data.anchor, data.focus));
+    assert_eq!(before, Some((1, 3)));
+    let rect = host.rect().unwrap();
+    let drag = scale.pxf(4.0);
+    let (start, from, to) = point_whose_drag_crosses_a_character(&editor, rect, drag);
+    assert_ne!(from, to);
+
+    press(&mut ui, start, 0);
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed primary press does not move focus"
+    );
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        before,
+        "a claimed primary press does not place the caret"
+    );
+
+    let under = PointF::new(start.x + scale.pxf(3.0), start.y);
+    move_to(&mut ui, under);
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "moving less than 4 logical pixels does not move focus"
+    );
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        before,
+        "moving less than 4 logical pixels does not place the caret"
+    );
+
+    let over = PointF::new(start.x + drag, start.y);
+    move_to(&mut ui, over);
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        host.get(),
+        "a 4 logical pixel drag starts the editor gesture"
+    );
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        Some((from, to)),
+        "a 4 logical pixel drag selects from the pressed character to the one under the pointer"
+    );
+    release(&mut ui, over, 10);
+    ui.update();
+}
+
+#[test]
+fn a_prevented_primary_click_on_an_editor_leaves_the_caret_alone() {
+    let (mut ui, editor, host, other) = editor_fixture(Scale(120), Some(PointerButton::Primary));
+    editor.select(1, 3);
+    ui.update();
+    let before = editor.with(|data| (data.anchor, data.focus));
+    assert_eq!(before, Some((1, 3)));
+    let p = at(host.rect().unwrap(), 0.5, 0.5);
+
+    press(&mut ui, p, 0);
+    release(&mut ui, p, 5);
+    ui.update();
+
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        before,
+        "a claimed primary click leaves the caret where it was"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed primary click does not move focus"
+    );
+}
+
+#[test]
+fn a_claimed_primary_click_still_fires_on_click() {
+    let clicks = signal(0);
+    let link = node_ref();
+    let mut ui = mount(Scale(120), move || {
+        div().p(10.0_f32).child(
+            div()
+                .node_ref(link)
+                .w(80.0_f32)
+                .h(30.0_f32)
+                .on_pointer_down(|event| {
+                    if event.button == Some(PointerButton::Primary) {
+                        event.prevent_default();
+                    }
+                })
+                .on_click(move |_| clicks.update(|c| *c += 1)),
+        )
+    });
+    let p = at(link.rect().unwrap(), 0.5, 0.5);
+    press(&mut ui, p, 0);
+    release(&mut ui, p, 5);
+    assert_eq!(clicks.get(), 1, "a claimed press still dispatches click");
+}
+
+#[test]
+fn a_childs_claim_is_visible_to_the_parent_as_default_prevented() {
+    let child_saw = signal(None::<bool>);
+    let parent_saw = signal(None::<bool>);
+    let child = node_ref();
+    let mut ui = mount(Scale(120), move || {
+        div()
+            .w(100.0_f32)
+            .h(100.0_f32)
+            .on_pointer_down(move |event| {
+                if event.button == Some(PointerButton::Primary) {
+                    parent_saw.set(Some(event.is_default_prevented()));
+                }
+            })
+            .child(
+                div()
+                    .node_ref(child)
+                    .w(50.0_f32)
+                    .h(50.0_f32)
+                    .on_pointer_down(move |event| {
+                        if event.button == Some(PointerButton::Primary) {
+                            child_saw.set(Some(event.is_default_prevented()));
+                            event.prevent_default();
+                        }
+                    }),
+            )
+    });
+    let p = at(child.rect().unwrap(), 0.5, 0.5);
+    press(&mut ui, p, 0);
+    assert_eq!(
+        child_saw.get(),
+        Some(false),
+        "the child sees its own event before claiming"
+    );
+    assert_eq!(
+        parent_saw.get(),
+        Some(true),
+        "the parent sees the child's claim"
+    );
+    release(&mut ui, p, 5);
+    ui.update();
+}
+
+#[test]
+fn stop_propagation_does_not_prevent_focus_or_primary_paste() {
+    let (mut ui, editor, host, _other) = editor_fixture_with(Scale(120), |event| {
+        event.stop_propagation();
+    });
+    editor.select(1, 3);
+    ui.update();
+    let start = at(host.rect().unwrap(), 0.5, 0.5);
+    press(&mut ui, start, 0);
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        host.get(),
+        "focus still follows a stopped press"
+    );
+    release(&mut ui, start, 5);
+    ui.update();
+    editor.select(0, 0);
+    ui.update();
+    let _ = ui.take_requests();
+    middle_press(&mut ui, at(host.rect().unwrap(), 0.5, 0.5));
+    assert!(
+        has_primary_paste(&ui.take_requests()),
+        "middle-click still pastes the primary selection"
+    );
+}
+
+#[test]
+fn a_claimed_editor_press_still_drags_the_scrollbar_around_it() {
+    const BAR: Color = rgb(0x12_34_56);
+    let claimed = signal(false);
+    let scroller = node_ref();
+    let value = signal("hello world".to_owned());
+    let editor = editor_ref();
+    let mut ui = mount(Scale(120), move || {
+        div().w_full().h_full().child(
+            div()
+                .absolute()
+                .left(10.0_f32)
+                .top(20.0_f32)
+                .w(300.0_f32)
+                .h(200.0_f32)
+                .overflow_y_scroll()
+                .scrollbar_color(BAR)
+                .node_ref(scroller)
+                .child(
+                    text_editor()
+                        .value(value)
+                        .editor_ref(editor)
+                        .w_full()
+                        .h(1000.0_f32)
+                        .on_pointer_down(move |event| {
+                            if event.button == Some(PointerButton::Primary) {
+                                claimed.set(true);
+                                event.prevent_default();
+                            }
+                        }),
+                ),
+        )
+    });
+    let thumb = ui
+        .paint(Instant::now())
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            Primitive::Quad(q) if q.background == BAR => Some(q.rect),
+            _ => None,
+        })
+        .expect("a scrollbar thumb");
+    let start = PointF::new(thumb.x as f32 + 2.0, thumb.y as f32 + 5.0);
+    press(&mut ui, start, 0);
+    assert!(
+        claimed.get(),
+        "the editor's pointer_down listener claimed the press"
+    );
+    let target = PointF::new(start.x, start.y + 50.0);
+    move_to(&mut ui, target);
+    release(&mut ui, target, 10);
+    ui.update();
+    assert!(
+        scroller.scroll_offset().y > 0.0,
+        "the scrollbar still drags when the editor claims the press"
+    );
+}
+
+#[test]
+fn a_claimed_double_click_then_drag_selects_the_word() {
+    let scale = Scale(120);
+    let (mut ui, editor, host, _other) = editor_fixture(scale, Some(PointerButton::Primary));
+    editor.select(1, 3);
+    ui.update();
+    let rect = host.rect().unwrap();
+    let start = PointF::new(
+        rect.x as f32 + 1.0,
+        rect.y as f32 + rect.height as f32 / 2.0,
+    );
+    let over = PointF::new(start.x + scale.pxf(4.0), start.y);
+    assert!(editor.offset_at(start).unwrap() < 5);
+    assert!(editor.offset_at(over).unwrap() < 5);
+    press(&mut ui, start, 0);
+    release(&mut ui, start, 5);
+    press(&mut ui, start, 100);
+    move_to(&mut ui, over);
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        Some((0, 5)),
+        "a claimed double-click drag selects the word under the press"
+    );
+    release(&mut ui, over, 105);
+    ui.update();
+}
+
+#[test]
+fn a_pending_editor_press_is_dropped_when_the_editor_disappears() {
+    let present = signal(true);
+    let value = signal("hello world".to_owned());
+    let other_value = signal("other".to_owned());
+    let editor = editor_ref();
+    let host = node_ref();
+    let other = node_ref();
+    let mut ui = mount(Scale(120), move || {
+        div()
+            .w_full()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(text_input().value(other_value).node_ref(other).w_full())
+            .child(show(
+                move || present.get(),
+                move || {
+                    text_editor()
+                        .value(value)
+                        .editor_ref(editor)
+                        .node_ref(host)
+                        .w_full()
+                        .on_pointer_down(|event| {
+                            if event.button == Some(PointerButton::Primary) {
+                                event.prevent_default();
+                            }
+                        })
+                },
+            ))
+    });
+    other.focus();
+    ui.update();
+    let start = at(host.rect().unwrap(), 0.5, 0.5);
+    press(&mut ui, start, 0);
+    assert_eq!(with_doc(|d| d.state.focused), other.get());
+    let id = host.get().expect("editor node");
+    present.set(false);
+    ui.update();
+    assert!(with_doc(|d| d.get(id).is_none()), "the editor node is gone");
+    let over = PointF::new(start.x + 4.0, start.y);
+    move_to(&mut ui, over);
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a pending press whose editor disappeared does not focus the dead node"
+    );
+    release(&mut ui, over, 10);
+    ui.update();
+}
+
+#[test]
+fn a_cancelled_pending_editor_press_does_not_move_focus() {
+    let (mut ui, editor, host, other) = editor_fixture(Scale(120), Some(PointerButton::Primary));
+    editor.select(1, 3);
+    ui.update();
+    let before = editor.with(|data| (data.anchor, data.focus));
+    let start = at(host.rect().unwrap(), 0.5, 0.5);
+    press(&mut ui, start, 0);
+    ui.handle_event(WindowEvent::Focused(false));
+    let over = PointF::new(start.x + 4.0, start.y);
+    move_to(&mut ui, over);
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        before,
+        "a cancelled pending press leaves the caret alone"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a cancelled pending press leaves focus alone"
+    );
+    release(&mut ui, over, 10);
+    ui.update();
+}
+
+#[test]
+fn a_prevented_primary_press_on_an_edit_keeps_focus_and_caret_without_drag_recovery() {
+    let (mut ui, field, other) = edit_fixture(Some(PointerButton::Primary));
+    let id = field.get().expect("field node");
+    with_doc(|d| {
+        let edit = d.get_mut(id).unwrap().edit_mut().unwrap();
+        edit.select_range(1, 3);
+    });
+    ui.update();
+    let before = with_doc(|d| {
+        let edit = d.get(id)?.edit()?;
+        Some((edit.anchor, edit.focus))
+    });
+    assert_eq!(before, Some((1, 3)));
+    let start = at(field.rect().unwrap(), 0.5, 0.5);
+    press(&mut ui, start, 0);
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed primary press on a text_input does not move focus"
+    );
+    assert_eq!(
+        with_doc(|d| {
+            let edit = d.get(id)?.edit()?;
+            Some((edit.anchor, edit.focus))
+        }),
+        before,
+        "a claimed primary press on a text_input does not move the caret"
+    );
+    let over = PointF::new(start.x + 4.0, start.y);
+    move_to(&mut ui, over);
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed text_input press has no drag recovery"
+    );
+    assert_eq!(
+        with_doc(|d| {
+            let edit = d.get(id)?.edit()?;
+            Some((edit.anchor, edit.focus))
+        }),
+        before,
+        "dragging after a claimed text_input press leaves the caret alone"
+    );
+    release(&mut ui, over, 10);
+    ui.update();
 }

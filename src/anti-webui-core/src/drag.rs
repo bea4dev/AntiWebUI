@@ -22,7 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Logical pixels: what a press may move and still be a click, as for double clicks.
-const THRESHOLD: f32 = 4.0;
+pub(crate) const THRESHOLD: f32 = 4.0;
 /// Logical pixels from the edge of what scrolls where dragging scrolls it.
 const EDGE: f32 = 40.0;
 /// How long to stay near the edge before it scrolls: what is near the edge can be grabbed.

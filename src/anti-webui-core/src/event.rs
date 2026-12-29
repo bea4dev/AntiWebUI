@@ -402,11 +402,38 @@ pub struct PointerEvent {
     /// 1 for single click, 2 for double click, ...
     pub click_count: u32,
     pub(crate) stopped: Cell<bool>,
+    pub(crate) default_prevented: Cell<bool>,
 }
 
 impl PointerEvent {
     pub fn stop_propagation(&self) {
         self.stopped.set(true);
+    }
+
+    /// Prevents the built-in behavior for this press. Only a `pointer_down`
+    /// listener's claim is read; calling this from other pointer events has no
+    /// effect.
+    ///
+    /// A claimed press does not move focus or place the caret, does not start
+    /// selection or drag selected text, and does not start a grab gesture. For
+    /// middle-click it also suppresses the primary-selection paste. Scrollbar
+    /// dragging still works. The pressed nodes are not marked active unless the
+    /// press becomes a scrollbar drag or an editor drag.
+    ///
+    /// Inside a `text_editor`, when the claim comes from the editor itself or
+    /// an ancestor listener, a primary press waits for a 4 logical pixel drag
+    /// before the caret and selection are placed. A claimed `text_input` has no
+    /// such recovery and leaves focus and caret untouched.
+    ///
+    /// A listener that claims the press must handle the gesture itself.
+    pub fn prevent_default(&self) {
+        self.default_prevented.set(true);
+    }
+
+    /// Whether an earlier handler in the dispatch chain (a descendant, or the
+    /// claim carried in from one) has prevented the built-in behavior.
+    pub fn is_default_prevented(&self) -> bool {
+        self.default_prevented.get()
     }
 }
 
