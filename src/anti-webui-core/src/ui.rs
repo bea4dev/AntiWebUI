@@ -1181,10 +1181,11 @@ impl Ui {
         if self.drag_moved(p) {
             return;
         }
-        // Hit testing needs a fresh layout; during a drag the captured target is known and the
-        // previous frame's geometry is good enough, so moves don't force a re-layout each.
+        // Hit testing needs a fresh layout. During a press the captured target is known, but a
+        // text edit or a style change can leave the layout dirty before the next frame, so moves
+        // still bring it up to date before anything uses geometry.
+        self.ensure_layout();
         if self.press.is_none() {
-            self.ensure_layout();
             self.update_hover(p);
         }
         let drag = self.press.as_ref().map(|pr| pr.drag).unwrap_or(Drag::None);
@@ -1403,10 +1404,13 @@ impl Ui {
         let Some(mut press) = self.press.take() else {
             return;
         };
+        self.ensure_layout();
         let target = self.hit_test(p);
+        // The pressed node can be gone when an edit rebuilt its row.
+        let pressed = press.target.filter(|&t| with_doc(|d| d.get(t).is_some()));
         // Like moves, the release goes to the pressed node (implicit pointer capture), so a
         // drag that ends outside of it still finishes.
-        if let Some(t) = press.target.or(target) {
+        if let Some(t) = pressed.or(target) {
             self.dispatch_pointer(PointerKind::Up, t, p, Some(button), 0);
         }
         self.gesture_released(&mut press, p);
@@ -1414,7 +1418,7 @@ impl Ui {
         // Click goes to the deepest common ancestor of the press and release targets.
         if press.button == button
             && !eats_click
-            && let (Some(a), Some(b)) = (press.target, target)
+            && let (Some(a), Some(b)) = (pressed, target)
         {
             let common = with_doc(|d| {
                 let chain = d.ancestors(a);

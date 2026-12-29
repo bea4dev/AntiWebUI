@@ -5,6 +5,7 @@ use anti_webui_core::event::*;
 use anti_webui_core::geometry::{PointF, Scale, SizeI};
 use anti_webui_core::prelude::*;
 use anti_webui_core::tree::{NodeId, NodeKind, with_doc};
+use std::cell::Cell;
 use std::rc::Rc;
 
 fn mount<V: IntoView>(f: impl FnOnce() -> V) -> Ui {
@@ -373,6 +374,46 @@ fn select_first_word(ui: &mut Ui) {
     key(ui, Key::Named(NamedKey::ArrowRight), None, both);
 }
 
+/// A point in the window that hits `target` in the editor's current layout.
+fn point_hitting(r: EditorRef, target: usize) -> PointF {
+    let h = host();
+    let rect = with_doc(|d| d.window_rect(d.nodes[h].children[0]).expect("row laid out"));
+    for y in (rect.y..rect.y + rect.height).step_by(4) {
+        for x in rect.x..rect.x + rect.width {
+            let p = PointF::new(x as f32 + 0.5, y as f32 + 0.5);
+            if r.offset_at(p) == Some(target) {
+                return p;
+            }
+        }
+    }
+    panic!("no point hits offset {target}");
+}
+
+fn row_height() -> i32 {
+    let h = host();
+    with_doc(|d| {
+        d.window_rect(d.nodes[h].children[0])
+            .expect("row laid out")
+            .height
+    })
+}
+
+fn assert_editor_boundaries(r: EditorRef) {
+    let (anchor, focus, text) = r
+        .with(|e| (e.anchor, e.focus, e.text.to_string()))
+        .expect("editor");
+    assert!(anchor <= text.len(), "anchor {anchor} > len {}", text.len());
+    assert!(focus <= text.len(), "focus {focus} > len {}", text.len());
+    assert!(
+        text.is_char_boundary(anchor),
+        "anchor {anchor} is inside a character"
+    );
+    assert!(
+        text.is_char_boundary(focus),
+        "focus {focus} is inside a character"
+    );
+}
+
 #[test]
 fn selected_text_can_be_moved_in_one_step_of_undo() {
     let source = signal("alpha beta\ngamma".to_owned());
@@ -456,4 +497,203 @@ fn rows_shown_as_one_node_are_marked_when_selected() {
     assert_eq!(marked(), 0);
     key(&mut ui, Key::Character("a".into()), None, ctrl());
     assert_eq!(marked(), 1);
+}
+
+#[test]
+fn stale_layout_hit_does_not_map_an_old_offset_into_a_new_link() {
+    let source = signal("a".repeat(40));
+    let r = editor_ref();
+    let mut ui = mount(move || editor(source).editor_ref(r));
+    let p = point_hitting(r, 10);
+    let new_text = format!("{}き", "あ".repeat(4));
+    source.set(new_text.clone());
+    assert!(
+        with_doc(|d| d.dirty.layout),
+        "the text change must leave the layout dirty"
+    );
+    let at = r.offset_at(p).expect("hit in the stale layout");
+    assert_eq!(r.text(), new_text);
+    assert!(
+        new_text.is_char_boundary(at),
+        "stale hit returned {at}, inside a character of {new_text:?}"
+    );
+    ui.update();
+    let at = r.offset_at(p).expect("hit after layout");
+    assert!(new_text.is_char_boundary(at));
+}
+
+#[test]
+fn a_text_update_during_a_press_re_lays_out_on_pointer_move() {
+    let source = signal("a".repeat(400));
+    let r = editor_ref();
+    let mut ui = mount(move || editor(source).editor_ref(r));
+    let p = point_hitting(r, 2);
+    ui.handle_event(WindowEvent::PointerMoved {
+        position: p,
+        modifiers: Modifiers::default(),
+    });
+    ui.handle_event(WindowEvent::PointerButton {
+        position: p,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::default(),
+        time: 1,
+    });
+    ui.update();
+    ui.handle_event(WindowEvent::Key(KeyEvent {
+        key: Key::Named(NamedKey::Home),
+        text: None,
+        modifiers: Modifiers::default(),
+        pressed: true,
+        repeat: false,
+    }));
+    let inserted = "あ".repeat(20);
+    ui.handle_event(WindowEvent::Key(KeyEvent {
+        key: Key::Character(inserted.clone()),
+        text: Some(inserted),
+        modifiers: Modifiers::default(),
+        pressed: true,
+        repeat: false,
+    }));
+    assert!(
+        with_doc(|d| d.dirty.layout),
+        "typing while the button is held must leave the layout dirty"
+    );
+    ui.handle_event(WindowEvent::PointerMoved {
+        position: p,
+        modifiers: Modifiers::default(),
+    });
+    assert!(
+        !with_doc(|d| d.dirty.layout),
+        "a move during a press must lay out the edited text"
+    );
+    let at = r.offset_at(p).expect("hit after re-layout");
+    let (anchor, focus, text) = r
+        .with(|e| (e.anchor, e.focus, e.text.to_string()))
+        .expect("editor");
+    assert!(text.is_char_boundary(anchor));
+    assert!(text.is_char_boundary(focus));
+    assert_eq!(
+        focus, at,
+        "the caret should be at the fresh layout's offset"
+    );
+    ui.handle_event(WindowEvent::Ime(ImeUpdate {
+        preedit: None,
+        commit: Some("き".into()),
+        delete_surrounding: None,
+    }));
+    assert_editor_boundaries(r);
+}
+
+#[test]
+fn a_style_change_during_a_press_re_lays_out_on_pointer_move() {
+    let width = signal(500.0f32);
+    let source = signal("word ".repeat(40));
+    let r = editor_ref();
+    let mut ui = mount(move || {
+        editor(source)
+            .editor_ref(r)
+            .dyn_style(move |s| s.w(width.get()))
+    });
+    let p = point_hitting(r, 2);
+    ui.handle_event(WindowEvent::PointerMoved {
+        position: p,
+        modifiers: Modifiers::default(),
+    });
+    ui.handle_event(WindowEvent::PointerButton {
+        position: p,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::default(),
+        time: 1,
+    });
+    ui.update();
+    let before = row_height();
+    width.set(120.0);
+    assert!(
+        with_doc(|d| d.dirty.style && !d.dirty.layout),
+        "a width change must leave styles dirty before layout"
+    );
+    ui.handle_event(WindowEvent::PointerMoved {
+        position: p,
+        modifiers: Modifiers::default(),
+    });
+    assert!(
+        !with_doc(|d| d.dirty.style || d.dirty.layout),
+        "a move during a press must resolve the changed style"
+    );
+    let after = row_height();
+    assert!(
+        after > before,
+        "the narrower width should make the row taller: {before} -> {after}"
+    );
+}
+
+#[test]
+fn a_text_update_during_a_press_release_uses_the_current_row() {
+    let source = signal("hello world".to_owned());
+    let up = Rc::new(Cell::new(false));
+    let seen = up.clone();
+    let r = editor_ref();
+    let mut ui = mount(move || {
+        editor(source)
+            .editor_ref(r)
+            .decorate(|cx| {
+                (0..cx.line_count())
+                    .map(|_| {
+                        let mut look = LineLook::default();
+                        look.replace
+                            .push((0..1, Some(Widget::new(1, || div().w(10.0).h(10.0)))));
+                        Row::Line(Rc::new(look))
+                    })
+                    .collect()
+            })
+            .on_pointer_up(move |_| seen.set(true))
+    });
+    let p = point_hitting(r, 8);
+    ui.handle_event(WindowEvent::PointerMoved {
+        position: p,
+        modifiers: Modifiers::default(),
+    });
+    ui.handle_event(WindowEvent::PointerButton {
+        position: p,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::default(),
+        time: 1,
+    });
+    ui.update();
+    let old = rows()[0].1.expect("row text node");
+    ui.handle_event(WindowEvent::Key(KeyEvent {
+        key: Key::Character("x".into()),
+        text: Some("x".into()),
+        modifiers: Modifiers::default(),
+        pressed: true,
+        repeat: false,
+    }));
+    assert!(
+        with_doc(|d| d.dirty.layout),
+        "typing while the button is held must leave the layout dirty"
+    );
+    let new = rows()[0].1.expect("row text node");
+    assert_ne!(old, new, "the decorated row should be rebuilt");
+    assert!(
+        with_doc(|d| d.get(old).is_none()),
+        "the pressed row text node should be disposed"
+    );
+    ui.handle_event(WindowEvent::PointerButton {
+        position: p,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::default(),
+        time: 2,
+    });
+    assert!(
+        !with_doc(|d| d.dirty.layout),
+        "the release must lay out the edited text"
+    );
+    assert!(
+        up.get(),
+        "the release should reach the editor, not a disposed node"
+    );
 }
