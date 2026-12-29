@@ -1536,10 +1536,10 @@ fn refill(
         return;
     }
     let d = display(line, look, preedit.map(|(p, pe)| (p, pe.text.as_str())));
-    let link = link_of(host, line, &d, preedit.map(|p| p.1));
     if let Some(n) = doc.nodes.get_mut(text)
         && let NodeKind::Text(t) = &mut n.kind
     {
+        let link = link_of(host, line, &d, preedit.map(|p| p.1));
         t.text = d.text;
         t.version += 1;
         t.rich = Some(Box::new(RichData {
@@ -2563,6 +2563,11 @@ pub(crate) fn dispose_rows(host: NodeId) {
 // ---------------------------------------------------------------------------------------------
 // Where things are
 
+/// Whether a text node's shaped layout is for its current text version.
+fn layout_matches(t: &TextData) -> bool {
+    t.layout.version() == Some(t.version)
+}
+
 /// A row's text node, with its layout and link, when it is laid out.
 fn laid_out<'a>(
     doc: &'a Document,
@@ -2573,7 +2578,7 @@ fn laid_out<'a>(
     }
     let n = doc.nodes.get(slot.text?)?;
     match &n.kind {
-        NodeKind::Text(t) => Some((n, &t.layout, t.row.as_deref()?)),
+        NodeKind::Text(t) if layout_matches(t) => Some((n, &t.layout, t.row.as_deref()?)),
         _ => None,
     }
 }
@@ -2598,6 +2603,9 @@ pub(crate) fn caret_rect(doc: &Document, host: NodeId, width: i32) -> Option<Rec
     let NodeKind::Text(t) = &n.kind else {
         return None;
     };
+    if !layout_matches(t) {
+        return None;
+    }
     let at = t.row.as_ref()?.caret?;
     if n.held {
         return None;
@@ -3056,5 +3064,56 @@ mod tests {
         let link = link_of(NodeId::default(), "a ![x](y) b", &d, None);
         assert_eq!(link.to_source(2), 2);
         assert_eq!(link.to_source(3), 10);
+    }
+
+    #[test]
+    fn caret_rect_needs_the_layout_of_the_current_text_version() {
+        let style = crate::text::ShapeStyle::from_computed(
+            &anti_webui_style::ComputedStyle::default(),
+            crate::geometry::Scale(100),
+        );
+        let mut layout = TextLayout::default();
+        crate::text::with_text(|ts| {
+            layout.shape(ts, "abc ", 1, &style);
+            layout.break_lines(None);
+        });
+        let host = with_doc(|d| {
+            let text = Node::new(NodeKind::Text(TextData {
+                text: "abc ".into(),
+                version: 1,
+                layout,
+                zoom: 1.0,
+                in_svg: false,
+                rich: None,
+                row: Some(Box::new(RowLink {
+                    host: NodeId::default(),
+                    pieces: vec![(0, 0, 4)],
+                    len: 3,
+                    shown: 3,
+                    selected: None,
+                    preedit: None,
+                    caret: Some(1),
+                    drop_caret: None,
+                })),
+            }));
+            let text = d.create(text);
+            let row = d.create(Node::new(NodeKind::Element));
+            let mut editor = EditorData::new();
+            editor.caret_row = Some((text, row));
+            d.create(Node::new(NodeKind::Editor(Box::new(editor))))
+        });
+        assert!(with_doc(|d| caret_rect(d, host, 1)).is_some());
+        with_doc(|d| {
+            let text = d
+                .get(host)
+                .and_then(Node::editor)
+                .and_then(|e| e.caret_row)
+                .unwrap()
+                .0;
+            if let NodeKind::Text(t) = &mut d.get_mut(text).unwrap().kind {
+                t.version += 1;
+            }
+        });
+        assert!(with_doc(|d| caret_rect(d, host, 1)).is_none());
     }
 }
