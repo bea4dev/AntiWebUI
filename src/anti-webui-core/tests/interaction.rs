@@ -665,6 +665,120 @@ fn point_whose_drag_crosses_a_character(
 }
 
 #[test]
+fn a_prevented_middle_press_on_an_editor_keeps_the_caret_focus_and_clipboard() {
+    let (mut ui, editor, host, other) = editor_fixture(Scale(120), Some(PointerButton::Middle));
+    editor.select(1, 3);
+    ui.update();
+    let before = editor.with(|data| (data.anchor, data.focus));
+    assert_eq!(before, Some((1, 3)));
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(host.rect().unwrap(), 0.5, 0.5));
+
+    assert_eq!(
+        editor.with(|data| (data.anchor, data.focus)),
+        before,
+        "a claimed middle press does not move the caret or collapse the selection"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed middle press does not move focus"
+    );
+    assert!(
+        !has_primary_paste(&ui.take_requests()),
+        "a claimed middle press does not ask to paste the primary selection"
+    );
+}
+
+#[test]
+fn a_plain_middle_press_on_an_editor_places_the_caret_and_pastes_primary() {
+    let (mut ui, editor, host, _other) = editor_fixture(Scale(120), None);
+    editor.select(0, 0);
+    ui.update();
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(host.rect().unwrap(), 0.5, 0.5));
+
+    assert_ne!(
+        editor.with(|data| (data.anchor, data.focus)),
+        Some((0, 0)),
+        "a plain middle press still places the caret"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        host.get(),
+        "a plain middle press still focuses the editor"
+    );
+    assert!(
+        has_primary_paste(&ui.take_requests()),
+        "a plain middle press still asks to paste the primary selection"
+    );
+}
+
+#[test]
+fn a_prevented_middle_press_on_an_edit_keeps_the_caret_focus_and_clipboard() {
+    let (mut ui, field, other) = edit_fixture(Some(PointerButton::Middle));
+    let id = field.get().expect("field node");
+    with_doc(|d| {
+        let edit = d.get_mut(id).unwrap().edit_mut().unwrap();
+        edit.select_range(1, 3);
+    });
+    ui.update();
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(field.rect().unwrap(), 0.5, 0.5));
+
+    let after = with_doc(|d| {
+        let edit = d.get(id)?.edit()?;
+        Some((edit.anchor, edit.focus))
+    });
+    assert_eq!(after, Some((1, 3)), "the selection stays as it was");
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        other.get(),
+        "a claimed middle press does not move focus"
+    );
+    assert!(
+        !has_primary_paste(&ui.take_requests()),
+        "a claimed middle press does not ask to paste the primary selection"
+    );
+}
+
+#[test]
+fn a_plain_middle_press_on_an_edit_places_the_caret_and_pastes_primary() {
+    let (mut ui, field, _other) = edit_fixture(None);
+    let id = field.get().expect("field node");
+    with_doc(|d| {
+        let edit = d.get_mut(id).unwrap().edit_mut().unwrap();
+        edit.select_range(0, 0);
+    });
+    ui.update();
+    let _ = ui.take_requests();
+
+    middle_press(&mut ui, at(field.rect().unwrap(), 0.5, 0.5));
+
+    let after = with_doc(|d| {
+        let edit = d.get(id)?.edit()?;
+        Some((edit.anchor, edit.focus))
+    });
+    assert_ne!(
+        after,
+        Some((0, 0)),
+        "a plain middle press still places the caret"
+    );
+    assert_eq!(
+        with_doc(|d| d.state.focused),
+        field.get(),
+        "a plain middle press still focuses the field"
+    );
+    assert!(
+        has_primary_paste(&ui.take_requests()),
+        "a plain middle press still asks to paste the primary selection"
+    );
+}
+
+#[test]
 fn a_prevented_primary_press_on_an_editor_waits_for_a_four_logical_pixel_drag() {
     let scale = Scale(240);
     let (mut ui, editor, host, other) = editor_fixture(scale, Some(PointerButton::Primary));

@@ -1444,6 +1444,7 @@ impl Ui {
                 drag = Drag::Select;
             }
         } else if button == PointerButton::Middle
+            && !prevented
             && let Some(host) = target.and_then(|t| with_doc(|d| editor_under(d, t)))
         {
             with_doc(|d| {
@@ -1456,6 +1457,7 @@ impl Ui {
             crate::text::editor::after_edit(host, EditorOutcome::MOVED);
             self.paste_target = Some(host);
         } else if button == PointerButton::Middle
+            && !prevented
             && let Some(edit) =
                 target.filter(|t| with_doc(|d| d.get(*t).is_some_and(Node::is_edit)))
         {
