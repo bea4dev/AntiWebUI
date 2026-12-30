@@ -162,6 +162,114 @@ fn links_go_to_headings_or_out() {
     assert_eq!(*followed.borrow(), ["https://example.com"]);
 }
 
+/// Invokes the Markdown link handler without simulating pointer input.
+fn click_jump_link() {
+    let click = with_doc(|d| {
+        d.nodes.iter().find_map(|(_, node)| match &node.kind {
+            NodeKind::Text(text) if text.text == "Jump" => text
+                .rich
+                .as_ref()?
+                .spans
+                .iter()
+                .find_map(|span| span.on_click.clone()),
+            _ => None,
+        })
+    })
+    .expect("Jump link");
+    click();
+}
+
+#[test]
+fn links_choose_the_first_heading_after_it_is_rebuilt() {
+    let source = signal("[Jump](#target)\n\n# Target\n\n## Target".to_owned());
+    let mut ui = mount(move || markdown_view(move || source.get()));
+
+    // Rebuilding the first heading registers it after the second heading, which is reused.
+    let [before, after] = ["# Target", "# **Target**"].map(|body| {
+        source.set(format!("[Jump](#target)\n\n{body}\n\n## Target"));
+        ui.update();
+
+        let headings: Vec<_> = texts()
+            .into_iter()
+            .filter_map(|(id, text)| (text == "Target").then_some(id))
+            .collect();
+        assert_eq!(headings.len(), 2);
+
+        click_jump_link();
+        with_doc(|d| {
+            let target = d.pending_scroll.pop().expect("heading scroll target");
+            assert!(d.is_ancestor(target, headings[0]));
+        });
+        headings
+    });
+    assert_ne!(before[0], after[0], "the first heading was rebuilt");
+    assert_eq!(before[1], after[1], "the second heading was reused");
+}
+
+fn link_falls_back_after_target_is_removed(id: &str, target: &str) {
+    let url = format!("#{id}");
+    let link = format!("[Jump]({url})");
+    let source = signal(format!("{link}\n\n{target}"));
+    let followed = Rc::new(RefCell::new(Vec::new()));
+    let fallback = followed.clone();
+    let mut ui = mount(move || {
+        markdown_view(move || source.get())
+            .on_link(move |url| fallback.borrow_mut().push(url.to_owned()))
+    });
+
+    click_jump_link();
+    assert!(followed.borrow().is_empty());
+    assert!(with_doc(|d| d.pending_scroll.pop().is_some()));
+
+    // Keep the link in the document after its destination has been disposed.
+    source.set(link);
+    ui.update();
+    click_jump_link();
+
+    assert_eq!(*followed.borrow(), [url]);
+    assert!(with_doc(|d| d.pending_scroll.is_empty()));
+}
+
+#[test]
+fn links_fall_back_after_a_heading_is_removed() {
+    link_falls_back_after_target_is_removed("target", "# Target");
+}
+
+#[cfg(feature = "math")]
+#[test]
+fn links_fall_back_after_a_labeled_equation_is_removed() {
+    link_falls_back_after_target_is_removed(
+        "eq:target",
+        "$$\n\\begin{equation} x = 1 \\label{eq:target} \\end{equation}\n$$",
+    );
+}
+
+#[cfg(feature = "math")]
+#[test]
+fn links_reach_a_labeled_equation_after_it_is_rebuilt() {
+    let document = |value| {
+        format!(
+            "[Jump](#eq:target)\n\n$$\n\\begin{{equation}} x = {value} \\label{{eq:target}} \\end{{equation}}\n$$"
+        )
+    };
+    let source = signal(document(1));
+    let mut ui = mount(move || markdown_view(move || source.get()));
+
+    let [before, after] = [1, 2].map(|value| {
+        source.set(document(value));
+        ui.update();
+        click_jump_link();
+        with_doc(|d| d.pending_scroll.pop().expect("equation scroll target"))
+    });
+    assert_ne!(before, after);
+    with_doc(|d| assert!(d.get(after).is_some()));
+}
+
+#[test]
+fn links_fall_back_after_a_footnote_is_removed() {
+    link_falls_back_after_target_is_removed("fn-note", "[^note]: A footnote.");
+}
+
 #[test]
 fn emoji_are_pictures_among_the_words() {
     let mut ui = mount(|| {
